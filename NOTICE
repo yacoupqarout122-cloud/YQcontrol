@@ -8,3 +8,7 @@ licensed under the Apache License, Version 2.0. A modified copy is in vendor/iCT
 commit it was taken from and every change made to it are described in vendor/VENDORED.md,
 and each changed file says so in its first line. iCTRL's licence is in vendor/iCTRL/LICENSE
 and its own third-party acknowledgements are in vendor/iCTRL/NOTICE.md.
+
+YQcontrol is a modified version of Stardive (2026). Changed and added files say so in their first line.
+It includes the Montserrat font, copyright The Montserrat.Git Project Authors, licensed under the SIL Open
+Font License 1.1. The licence is in App/Fonts/Montserrat-OFL.txt.

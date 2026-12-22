@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): on the moving background.
+
 import ActionModels
 import SwiftUI
 
@@ -26,6 +28,8 @@ struct ActionModelPicker: View {
                 }
                 modelSections
             }
+            .scrollContentBackground(.hidden)
+            .background { LivingBackground() }
             .navigationTitle("Action Model")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
@@ -40,6 +44,8 @@ struct ActionModelPicker: View {
             .task { await catalog.refresh() }
             .disabled(!session.canConfigure)
         }
+        .tint(Theme.ink)
+        .presentationCornerRadius(34)
     }
 
     @ViewBuilder private var preferences: some View {

@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): opens the connection early.
+
 import Foundation
 import StardiveProtocol
 
@@ -19,6 +21,8 @@ public struct RetryingActionModel: ActionModel {
         self.model = model
         self.retries = max(0, retries)
     }
+
+    public func warmUp() async { await model.warmUp() }
 
     public func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         AsyncThrowingStream { continuation in

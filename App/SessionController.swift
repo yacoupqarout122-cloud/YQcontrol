@@ -52,7 +52,10 @@ final class SessionController: ObservableObject {
     @Published private(set) var heard = ""
     @Published private(set) var utterances: [String] = []
     @Published private(set) var problem = ""
-    @Published private(set) var level: Float = 0
+    /// Seconds left before a risky action; nil when none is about to happen.
+    @Published private(set) var countdown: Int?
+    let loudness = Loudness()
+    let history = History()
 
     /// Whether iCTRL is running, as of the last `refreshHelper()`.
     @Published private(set) var helperIsRunning = false
@@ -77,6 +80,8 @@ final class SessionController: ObservableObject {
     private var startup: Task<Void, Error>?
     private var startedAt: Date?
     private var modelName = ""
+    private var model: (any ActionModel)?
+    private var warmedAt = Date.distantPast
     /// False in a session started by typing: its microphone only keeps the app alive.
     @Published private(set) var listens = true
     private var startedInBackground = false
@@ -136,6 +141,9 @@ final class SessionController: ObservableObject {
             let phone = try await connectRunner()
             try Task.checkCancellation()
             self.phone = phone
+            self.model = model
+            warmedAt = .distantPast
+            keepWarm()
             var config = AgentLoopConfig()
             if skipActionCountdowns { config.confirmationSeconds = 0 }
             config.pausesForSpeech = true
@@ -172,8 +180,8 @@ final class SessionController: ObservableObject {
                 guard let self, self.isRunning else { return }
                 let stats = self.mic.stats
                 self.inputMonitor?.check(buffers: stats.buffers)
-                if self.inputMonitor?.paused == false, self.level != stats.level {
-                    self.level = stats.level
+                if self.inputMonitor?.paused == false, self.loudness.level != stats.level {
+                    self.loudness.level = stats.level
                 }
             }
         }
@@ -301,7 +309,7 @@ final class SessionController: ObservableObject {
             helperIsOff = await phone.stopServer()
         }
         await teardown()
-        level = 0
+        loudness.level = 0
         label = "Idle"
         await island.end()
         if !helperIsOff { reportHelperStillOn() }
@@ -320,6 +328,9 @@ final class SessionController: ObservableObject {
         let previous = loop
         loop = nil
         phone = nil
+        model = nil
+        countdown = nil
+        history.stopped()
         await previous?.stop()
         await recognizer?.stop()
     }
@@ -340,7 +351,7 @@ final class SessionController: ObservableObject {
             guard let self, let loop = self.loop else { return }
             // Never join the start of a command from the old route to speech after the gap.
             let previous = self.detachInput(keepingSession: true)
-            self.level = 0
+            self.loudness.level = 0
             self.show(.thinking, "Mic paused", heard: "Waiting for microphone input.")
             Task {
                 await loop.stop()
@@ -386,8 +397,9 @@ final class SessionController: ObservableObject {
             secondary = SecretStore.get(.gmi).map { logged(.terra(apiKey: $0)) }
         }
         switch (primary, secondary) {
-        case let (primary?, secondary?): return FallbackActionModel(primary: primary, secondary: secondary)
-        case let (model?, nil), let (nil, model?): return model
+        case let (primary?, secondary?):
+            return InstantActionModel(FallbackActionModel(primary: primary, secondary: secondary, hedgeDelay: 1.5))
+        case let (model?, nil), let (nil, model?): return InstantActionModel(model)
         case (nil, nil): throw Failure.noModelKey
         }
     }
@@ -552,6 +564,7 @@ final class SessionController: ObservableObject {
             for await metrics in loop.metrics {
                 guard !Task.isCancelled else { break }
                 self?.lastTask = metrics
+                self?.history.ended(metrics)
                 let early = metrics.startedEarlyBy > 0
                     ? String(format: ", started %.2f s before the sentence ended (%d early calls)", metrics.startedEarlyBy, metrics.earlyModelCalls)
                     : ""
@@ -562,14 +575,24 @@ final class SessionController: ObservableObject {
 
     // MARK: - Events
 
+    /// Connects to the model ahead of the request that is probably coming. Servers drop a
+    /// connection that has been quiet for a while, so this runs again when speech begins.
+    private func keepWarm() {
+        guard let model, Date.now.timeIntervalSince(warmedAt) > 40 else { return }
+        warmedAt = .now
+        Task { await model.warmUp() }
+    }
+
     private func receive(_ event: SpeechEvent, from loop: AgentLoop) async {
         guard self.loop === loop, !isStopping else { return }
         switch event {
         case .partial(let text):
+            keepWarm()
             if phase == .listening, label != "Paused" { show(.listening, "Listening", heard: text) }
             await loop.handle(partial: text)
         case .utterance(let text):
             utterances.append(text)
+            if !SpokenCommand.isRemark(text) { history.began(text, typed: false) }
             log.add("heard: \(text)")
             await loop.handle(utterance: text)
         case .failed(let reason):
@@ -583,6 +606,7 @@ final class SessionController: ObservableObject {
     func inject(utterance text: String) async {
         guard let loop, !text.isEmpty else { return }
         utterances.append(text)
+        if !SpokenCommand.isRemark(text) { history.began(text, typed: true) }
         log.add("typed: \(text)")
         await loop.handle(utterance: text)
     }
@@ -620,6 +644,7 @@ final class SessionController: ObservableObject {
     private func apply(_ status: AgentStatus) {
         guard inputMonitor?.paused != true, !isStopping else { return }
         let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
+        if status.label == "Stopped" || status.label == "Cancelled" { history.stopped() }
         let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
         let label = !listens && status.label == "Listening" ? "Ready" : status.label
         show(phase, label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) })
@@ -629,8 +654,11 @@ final class SessionController: ObservableObject {
         self.phase = phase
         self.label = label
         self.heard = heard
+        self.countdown = countdown
         island.set(.init(phase: phase, label: label, heard: heard, countdown: countdown))
     }
+
+    func dismissProblem() { problem = "" }
 
     private func describe(_ error: Error) -> String {
         if (error as NSError).domain == NSOSStatusErrorDomain {
@@ -684,4 +712,27 @@ final class SessionController: ObservableObject {
         }
         return result
     }
+
+    #if DEBUG
+    /// Fills the screens with examples, for pictures of the design in the simulator.
+    func showExamples(running: Bool) {
+        let now = Date.now
+        func entry(_ text: String, _ minutes: Double, _ state: History.Entry.State, actions: Int = 0, seconds: Double = 0, note: String = "") -> History.Entry {
+            History.Entry(text: text, at: now.addingTimeInterval(-minutes * 60), state: state, actions: actions, seconds: seconds, note: note)
+        }
+        history.fill(with: [
+            entry("Open Maps and find coffee near me", 2, running ? .running : .done, actions: 4, seconds: 5.8),
+            entry("Set a timer for ten minutes", 14, .done, actions: 3, seconds: 3.1),
+            entry("Search YouTube for Arabic coffee recipes", 21, .changed),
+            entry("Turn on dark mode in Settings", 22, .done, actions: 5, seconds: 7.4),
+            entry("Text Sam that I'm on my way", 40, .stopped),
+            entry("Open my last photo", 55, .failed, note: "Couldn't find that button on the screen."),
+        ])
+        helperIsRunning = true
+        guard running else { return }
+        isRunning = true
+        show(.acting, "Tapping", heard: "Open Maps and find coffee near me")
+        loudness.level = 0.55
+    }
+    #endif
 }

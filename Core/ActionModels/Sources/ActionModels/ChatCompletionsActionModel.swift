@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): opens its connection early.
+
 import Foundation
 import StardiveProtocol
 
@@ -102,6 +104,13 @@ public struct ChatCompletionsActionModel: ActionModel {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// A bodiless request without the key: it only makes the session connect. The reply is ignored.
+    public func warmUp() async {
+        var request = URLRequest(url: configuration.endpoint, timeoutInterval: 5)
+        request.httpMethod = "HEAD"
+        _ = try? await session.data(for: request)
     }
 
     // MARK: - Request

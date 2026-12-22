@@ -1,93 +1,18 @@
-// Modified for YQcontrol (2026): the "Clear voice" setting.
+// Modified for YQcontrol (2026): split from SettingsView.swift and dressed in the new design.
 
 import SwiftUI
 
-struct SettingsView: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var session: SessionController
-    @State private var showingCountdownWarning = false
-    @AppStorage(SessionController.turnsOffHelperKey) private var turnsOffHelper = true
-    @AppStorage(MicCapture.clearVoiceKey) private var clearVoice = true
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ForEach(KeyProvider.allCases, id: \.self) { provider in
-                        ProviderRow(provider: provider)
-                    }
-                } header: {
-                    Text("API Keys")
-                } footer: {
-                    Label("Keys are stored in this iPhone’s Keychain.", systemImage: "lock.fill")
-                }
-
-                Section("Models") {
-                    ModelPickers()
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-
-                Section {
-                    Toggle("Clear voice", isOn: $clearVoice)
-                        .accessibilityIdentifier("clear-voice")
-                } header: {
-                    Text("Microphone")
-                } footer: {
-                    Text("Removes background noise and the phone’s own sound. Turn it off if YQcontrol hears you worse with it.")
-                }
-
-                Section {
-                    Toggle("Turn off iCTRL when I stop", isOn: $turnsOffHelper)
-                        .accessibilityIdentifier("turns-off-helper")
-                } header: {
-                    Text("iCTRL")
-                } footer: {
-                    Text("Removes the “Automation Running” message when you are done. iCTRL opens again for a moment the next time you start.")
-                }
-
-                Section {
-                    Toggle("Skip action countdowns", isOn: Binding(
-                        get: { session.skipActionCountdowns },
-                        set: { skip in
-                            if skip { showingCountdownWarning = true }
-                            else { session.skipActionCountdowns = false }
-                        }
-                    ))
-                    .accessibilityIdentifier("skip-action-countdowns")
-                    .alert("Skip action countdowns?", isPresented: $showingCountdownWarning) {
-                        Button("Cancel", role: .cancel) {}
-                        Button("Skip Countdowns", role: .destructive) {
-                            session.skipActionCountdowns = true
-                        }
-                    } message: {
-                        Text("YQcontrol can send messages, post, make payments, or delete items immediately, even if it misunderstands you. You won’t have time to cancel. This stays on until you turn it off.")
-                    }
-                } header: {
-                    Text("Safety")
-                } footer: {
-                    Text(session.skipActionCountdowns
-                         ? "Actions run without a countdown. Turn this off to restore the time to cancel."
-                         : "By default, YQcontrol gives you three seconds to cancel actions it identifies as risky.")
-                }
-
-                Section("Diagnostics") {
-                    NavigationLink("Recent taps") { RecentTapsView() }
-                        .accessibilityIdentifier("recent-taps")
-                }
-            }
-            .navigationTitle("Settings")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
-                        .accessibilityIdentifier("settings-done")
-                }
-            }
-        }
+extension View {
+    /// A list or form on the moving background, clear of the bottom bar.
+    func plainPage() -> some View {
+        scrollContentBackground(.hidden)
+            .background { LivingBackground() }
+            .contentMargins(.bottom, BottomBar.height, for: .scrollContent)
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-private struct RecentTapsView: View {
+struct RecentTapsView: View {
     @EnvironmentObject private var session: SessionController
     @State private var taps: [String] = []
 
@@ -109,48 +34,13 @@ private struct RecentTapsView: View {
                 }
             }
         }
+        .plainPage()
         .navigationTitle("Recent taps")
         .onAppear { taps = session.recentTaps }
     }
 }
 
-private struct ProviderRow: View {
-    let provider: KeyProvider
-    @State private var saved = false
-
-    var body: some View {
-        NavigationLink {
-            KeyEditor(provider: provider, saved: $saved)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: provider == .openRouter ? "arrow.triangle.branch" : "waveform")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(provider == .openRouter ? Color.blue : Color.indigo, in: .rect(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(provider.rawValue)
-                    Text(provider == .openRouter ? "Actions and voice input" : "Optional live transcription")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if saved {
-                    Label("Saved", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.green)
-                } else {
-                    Text("Add").foregroundStyle(.tint)
-                }
-            }
-            .padding(.vertical, 5)
-        }
-        .accessibilityIdentifier("provider-\(provider.account.rawValue)")
-        .onAppear { saved = SecretStore.get(provider.account) != nil }
-    }
-}
-
-private struct KeyEditor: View {
+struct KeyEditor: View {
     let provider: KeyProvider
     @Binding var saved: Bool
     @EnvironmentObject private var session: SessionController
@@ -239,6 +129,7 @@ private struct KeyEditor: View {
             }
         }
         .disabled(testing)
+        .plainPage()
         .navigationTitle(provider.rawValue)
         .task(id: testing) {
             guard testing else { return }

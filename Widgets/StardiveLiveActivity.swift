@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): the new design.
+
 import ActivityKit
 import AppIntents
 import SwiftUI
@@ -13,56 +15,72 @@ struct StardiveWidgetsBundle: WidgetBundle {
 struct StardiveLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: StardiveActivityAttributes.self) { context in
-            ExpandedCard(state: context.state)
-                .padding(16)
-                .activityBackgroundTint(.black.opacity(0.85))
+            LockScreenCard(state: context.state, startedAt: context.attributes.startedAt)
+                .activityBackgroundTint(Tone.card)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    PhaseIcon(phase: context.state.phase)
-                        .font(.title2)
-                        .padding(.leading, 6)
+                    PhaseDisc(phase: context.state.phase, size: 44)
+                        .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.state.label)
-                        .font(.headline)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("YQcontrol")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                        Text(context.state.label)
+                            .font(.headline.weight(.bold))
+                            .lineLimit(1)
+                            .contentTransition(.opacity)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     SessionButton(state: context.state)
+                        .padding(.trailing, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     Text(context.state.heard.isEmpty ? "Say what you want done." : context.state.heard)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.75))
                         .lineLimit(2)
+                        .contentTransition(.opacity)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 6)
+                        .padding(.top, 4)
                 }
             } compactLeading: {
                 PhaseIcon(phase: context.state.phase)
+                    .padding(.leading, 2)
             } compactTrailing: {
                 Text(context.state.countdown.map { "\(context.state.label) \($0)" } ?? context.state.label)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Tone.tint(for: context.state.phase))
                     .lineLimit(1)
+                    .contentTransition(.opacity)
                     .frame(maxWidth: 92)
             } minimal: {
                 PhaseIcon(phase: context.state.phase)
             }
-            .keylineTint(phaseTint(for: context.state.phase))
+            .keylineTint(Tone.tint(for: context.state.phase))
         }
     }
 }
 
-private func phaseTint(for phase: StardiveActivityAttributes.Phase) -> Color {
-    switch phase {
-    case .listening: .cyan
-    case .thinking: .indigo
-    case .acting: .blue
-    case .confirming: .orange
-    case .done: .green
-    case .error: .red
+/// The app's charcoal and its soft colours, one for each phase.
+private enum Tone {
+    static let card = Color(red: 0.165, green: 0.165, blue: 0.176)
+
+    static func tint(for phase: StardiveActivityAttributes.Phase) -> Color {
+        switch phase {
+        case .listening: Color(red: 0.65, green: 0.85, blue: 0.91)
+        case .thinking: Color(red: 0.77, green: 0.76, blue: 0.97)
+        case .acting: Color(red: 0.66, green: 0.80, blue: 1)
+        case .confirming: Color(red: 1, green: 0.78, blue: 0.51)
+        case .done: Color(red: 0.65, green: 0.89, blue: 0.72)
+        case .error: Color(red: 1, green: 0.65, blue: 0.62)
+        }
     }
 }
 
@@ -71,8 +89,22 @@ private struct PhaseIcon: View {
 
     var body: some View {
         Image(systemName: phase.symbol)
-            .foregroundStyle(phaseTint(for: phase))
+            .foregroundStyle(Tone.tint(for: phase))
             .contentTransition(.symbolEffect(.replace))
+    }
+}
+
+private struct PhaseDisc: View {
+    let phase: StardiveActivityAttributes.Phase
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: phase.symbol)
+            .font(.system(size: size * 0.42, weight: .bold))
+            .foregroundStyle(Tone.card)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: size, height: size)
+            .background(Tone.tint(for: phase), in: .circle)
     }
 }
 
@@ -83,40 +115,68 @@ private struct SessionButton: View {
     var body: some View {
         if let seconds = state.countdown {
             Button(intent: CancelConfirmationIntent()) {
-                Label("Cancel (\(seconds))", systemImage: "xmark")
-                    .font(.caption.weight(.semibold))
+                Label("Cancel \(seconds)", systemImage: "xmark")
+                    .font(.caption.weight(.bold))
+                    .contentTransition(.numericText(countsDown: true))
+                    .foregroundStyle(Tone.card)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .background(Tone.tint(for: .confirming), in: .capsule)
             }
-            .tint(.orange)
+            .buttonStyle(.plain)
         } else {
             Button(intent: StopSessionIntent()) {
                 Label("Stop", systemImage: "stop.fill")
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .background(.white.opacity(0.18), in: .capsule)
             }
-            .tint(.red)
+            .buttonStyle(.plain)
         }
     }
 }
 
-private struct ExpandedCard: View {
+private struct LockScreenCard: View {
     let state: StardiveActivityAttributes.ContentState
+    let startedAt: Date
+
+    /// Moves the ribbon a little with every change of state.
+    private var time: Double {
+        Double(state.label.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 17) + Double(state.countdown ?? 0) * 0.4
+    }
 
     var body: some View {
-        HStack(spacing: 12) {
-            PhaseIcon(phase: state.phase)
-                .font(.title2)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 14) {
+            PhaseDisc(phase: state.phase, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("YQcontrol")
+                    Text(startedAt, style: .timer).monospacedDigit()
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.white.opacity(0.65))
                 Text(state.label)
-                    .font(.headline)
+                    .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
+                    .contentTransition(.opacity)
                 if !state.heard.isEmpty {
                     Text(state.heard)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(0.75))
                         .lineLimit(2)
+                        .contentTransition(.opacity)
                 }
             }
-            Spacer()
+            Spacer(minLength: 8)
             SessionButton(state: state)
+        }
+        .padding(18)
+        .background {
+            Canvas { context, size in
+                WaveLines.draw(in: context, size: size, lines: 16, color: .white.opacity(0.2), time: time, energy: 1.1)
+            }
         }
     }
 }

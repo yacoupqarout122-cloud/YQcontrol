@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): can ask the second model early.
+
 import Foundation
 import StardiveProtocol
 
@@ -9,33 +11,50 @@ import StardiveProtocol
 /// gave none. If the primary fails after emitting actions, its error propagates, because those
 /// actions may already have run. Cancellation never falls back. The events, including
 /// `.finished`, are those of whichever model answered.
+///
+/// With `hedgeDelay`, a primary that has not acted within that many seconds gets company: the
+/// secondary is asked too, and whichever emits an action first gives the whole answer.
 public struct FallbackActionModel: ActionModel {
     public let primary: any ActionModel
     public let secondary: any ActionModel
     /// Seconds to keep using the secondary after a rate limit that came without `Retry-After`.
     public let rateLimitWindow: TimeInterval
+    /// Seconds the primary has to its first action before the secondary is asked as well; nil waits for it to fail.
+    public let hedgeDelay: TimeInterval?
     private let limit = RateLimit()
     private let now: @Sendable () -> Date
 
     public var name: String { "\(primary.name) or \(secondary.name)" }
 
-    public init(primary: any ActionModel, secondary: any ActionModel, rateLimitWindow: TimeInterval = 60) {
-        self.init(primary: primary, secondary: secondary, rateLimitWindow: rateLimitWindow, now: { Date() })
+    public init(primary: any ActionModel, secondary: any ActionModel, rateLimitWindow: TimeInterval = 60, hedgeDelay: TimeInterval? = nil) {
+        self.init(primary: primary, secondary: secondary, rateLimitWindow: rateLimitWindow, hedgeDelay: hedgeDelay, now: { Date() })
     }
 
     /// Reads the time from `now`; tests pass a fake clock.
-    init(primary: any ActionModel, secondary: any ActionModel, rateLimitWindow: TimeInterval, now: @escaping @Sendable () -> Date) {
+    init(primary: any ActionModel, secondary: any ActionModel, rateLimitWindow: TimeInterval, hedgeDelay: TimeInterval? = nil,
+         now: @escaping @Sendable () -> Date) {
         self.primary = primary
         self.secondary = secondary
         self.rateLimitWindow = rateLimitWindow
+        self.hedgeDelay = hedgeDelay
         self.now = now
+    }
+
+    public func warmUp() async {
+        async let first: Void = primary.warmUp()
+        async let second: Void = secondary.warmUp()
+        _ = await (first, second)
     }
 
     public func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    try await run(request) { continuation.yield($0) }
+                    if let hedgeDelay {
+                        try await race(request, after: hedgeDelay) { continuation.yield($0) }
+                    } else {
+                        try await run(request) { continuation.yield($0) }
+                    }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -66,6 +85,57 @@ public struct FallbackActionModel: ActionModel {
         }
     }
 
+    /// Asks the primary, and the secondary once `delay` has passed or the primary has failed.
+    private func race(_ request: ModelRequest, after delay: TimeInterval, emit: @escaping @Sendable (ModelEvent) -> Void) async throws {
+        if await limit.isActive(at: now()) {
+            try await forward(secondary.actions(for: request), emit: emit)
+            return
+        }
+        let race = Race()
+        // Each task returns whether it gave the answer.
+        try await withThrowingTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                do {
+                    return try await Self.run(primary, as: .primary, on: request, in: race, emit: emit)
+                } catch {
+                    if case ActionModelError.rateLimited(let retryAfter, _) = error {
+                        await limit.activate(until: now().addingTimeInterval(retryAfter ?? rateLimitWindow))
+                    }
+                    if race.endsWithFailure(of: .primary) || error is CancellationError { throw error }
+                    return false
+                }
+            }
+            group.addTask {
+                let start = ContinuousClock.now
+                while !race.hasFailed(.primary), ContinuousClock.now - start < .seconds(delay) {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard race.isOpen else { return false }
+                do {
+                    return try await Self.run(secondary, as: .secondary, on: request, in: race, emit: emit)
+                } catch {
+                    if race.endsWithFailure(of: .secondary) || error is CancellationError { throw error }
+                    return false
+                }
+            }
+            while let answered = try await group.next() {
+                if answered { group.cancelAll(); return }
+            }
+        }
+        try Task.checkCancellation()
+    }
+
+    /// Emits the reply of `model` if its first action is the first of the two. False when it wasn't.
+    private static func run(_ model: any ActionModel, as runner: Race.Runner, on request: ModelRequest, in race: Race,
+                            emit: @Sendable (ModelEvent) -> Void) async throws -> Bool {
+        for try await event in model.actions(for: request) {
+            guard race.claim(runner) else { return false }
+            emit(event)
+        }
+        try Task.checkCancellation()
+        return race.claim(runner)
+    }
+
     private func forward(_ events: AsyncThrowingStream<ModelEvent, Error>, emit: (ModelEvent) -> Void) async throws {
         for try await event in events { emit(event) }
         try Task.checkCancellation()
@@ -83,5 +153,34 @@ private actor RateLimit {
 
     func activate(until end: Date) {
         until = max(until ?? end, end)
+    }
+}
+
+/// Which of two models answers: the first to emit anything, or neither when both fail.
+private final class Race: @unchecked Sendable {
+    enum Runner { case primary, secondary }
+
+    private let lock = NSLock()
+    private var winner: Runner?
+    private var failed: [Runner] = []
+
+    var isOpen: Bool { lock.withLock { winner == nil } }
+
+    func hasFailed(_ runner: Runner) -> Bool { lock.withLock { failed.contains(runner) } }
+
+    /// True when the answer is `runner`'s, taking it if nobody has.
+    func claim(_ runner: Runner) -> Bool {
+        lock.withLock {
+            if winner == nil { winner = runner }
+            return winner == runner
+        }
+    }
+
+    /// Notes a failure. True when there is nobody left to answer: `runner` had begun to, or the other failed too.
+    func endsWithFailure(of runner: Runner) -> Bool {
+        lock.withLock {
+            failed.append(runner)
+            return winner == runner || failed.count == 2
+        }
     }
 }

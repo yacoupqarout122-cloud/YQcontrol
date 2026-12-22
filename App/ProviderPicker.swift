@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): on the moving background.
+
 import SwiftUI
 
 struct ProviderEndpoint: Identifiable {
@@ -61,6 +63,8 @@ struct ProviderPicker: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background { LivingBackground() }
         .navigationTitle("Provider")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search providers or tiers")

@@ -1,12 +1,15 @@
 // Modified for YQcontrol (2026): waits longer between words and expects app names.
 
+import ActionModels
+import AgentLoop
 import AVFoundation
 import Speech
 
 /// Turns microphone buffers into utterances using Apple Speech.
 ///
 /// Recognition is restarted after each utterance:
-/// an utterance ends when the transcript has not changed for `endpointSilence` seconds.
+/// an utterance ends when the transcript has not changed for `endpointSilence` seconds,
+/// fewer for a command that is clearly complete.
 final class SpeechPipeline {
     enum Failure: Error, CustomStringConvertible {
         case microphoneDenied, speechDenied, recognizerUnavailable
@@ -25,8 +28,10 @@ final class SpeechPipeline {
     /// Called on the main queue once per finished utterance.
     var onUtterance: ((String) -> Void)?
 
-    /// Seconds without a transcript change that end an utterance.
-    var endpointSilence: TimeInterval = 1.1
+    /// Seconds without a transcript change that end the utterance `transcript`.
+    var endpointSilence: (_ transcript: String) -> TimeInterval = { transcript in
+        SpokenCommand.silence(after: transcript, isComplete: { InstantActionModel.app(named: $0) != nil })
+    }
 
     /// Words this app hears often, which the recognizer would otherwise take for others.
     private static let expected = [
@@ -143,7 +148,7 @@ final class SpeechPipeline {
         endpoint?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.finishUtterance() }
         endpoint = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + endpointSilence, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + endpointSilence(current), execute: item)
     }
 
     private func finishUtterance(restartAfter delay: TimeInterval = 0) {

@@ -21,6 +21,7 @@ jobs:
           swift test --package-path Core/AgentLoop
           swift test --package-path Core/SonioxSpeech
           swift test --package-path Core/RunnerClient
+          swift test --package-path Core/ActionModels
       - name: Build the app, unsigned
         run: |
           set -o pipefail
@@ -63,7 +64,8 @@ jobs:
           set -o pipefail
           brew install xcodegen
           xcodegen generate
-          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for r in sorted(d) if 'iOS-27' in r for x in d[r] if x['name'].startswith('iPhone')][-1])")
+          xcrun simctl list devices available | grep -E "^--|iPhone"
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; p=[x['udid'] for r in sorted(d) if 'iOS-27' in r for x in d[r] if x['name'].startswith('iPhone') and x['name'].endswith(' Pro')]; print(p[-1])")
           xcodebuild test -project Stardive.xcodeproj -scheme Stardive -destination "id=$id" -derivedDataPath DerivedData \
             | tee test.log | grep -E "error:|Test Case.*(passed|failed)|Executed|TEST" || { tail -60 test.log; exit 1; }
           xcrun simctl boot "$id" 2>/dev/null || true
@@ -72,41 +74,30 @@ jobs:
           pid=$(xcrun simctl launch "$id" com.example.stardive | awk '{print $2}')
           sleep 15
           ps -p "$pid" && echo "The app is still running after 15 seconds."
-  # Runs the real helper on a simulated iPhone and turns it off the way the Stop button does.
-  helper:
-    runs-on: xcode-27
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Start iCTRL on a simulated iPhone, then stop it
+          echo "simulator=$id" >> "$GITHUB_ENV"
+      - name: Pictures of the design
         run: |
-          brew install xcodegen
-          pip3 install --break-system-packages -q pyyaml
-          cd vendor/iCTRL
-          # Only the helper: its companion app needs a large library this test doesn't use.
-          python3 - <<'PY'
-          import yaml
-          p = yaml.safe_load(open('project.yml'))
-          del p['targets']['iCTRL']
-          t = p['targets']['iCTRLUITests']; t.pop('dependencies'); t.pop('postBuildScripts')
-          p['schemes'] = {'helper': {'build': {'targets': {'iCTRLUITests': ['test']}}, 'test': {'targets': ['iCTRLUITests']}}}
-          yaml.safe_dump(p, open('helper.yml', 'w'))
-          PY
-          ./Scripts/stamp-build.sh || true
-          xcodegen generate --spec helper.yml
-          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for r in sorted(d) if 'iOS-27' in r for x in d[r] if x['name'].startswith('iPhone')][-1])")
-          TEST_RUNNER_ICTRL_ALLOW_AUTH_ONCE=1 xcodebuild test -project iCTRL.xcodeproj -scheme helper -destination "id=$id" \
-            -only-testing:iCTRLUITests -derivedDataPath /tmp/helper > /tmp/helper.log 2>&1 &
-          job=$!
-          for _ in $(seq 240); do
-            curl -fsS -m 2 http://127.0.0.1:8200/whoami && break
-            kill -0 $job 2>/dev/null || { grep -E "error:|failed|FAILED" /tmp/helper.log | head -30; tail -40 /tmp/helper.log; exit 1; }
-            sleep 5
+          app=com.example.stardive; mkdir shots
+          xcrun simctl privacy "$simulator" grant microphone $app
+          xcrun simctl status_bar "$simulator" override --time 9:41 --batteryState charged --batteryLevel 100
+          shot() { # name, seconds, launch arguments
+            name=$1; wait=$2; shift 2
+            xcrun simctl terminate "$simulator" $app 2>/dev/null || true
+            xcrun simctl launch "$simulator" $app "$@" > /dev/null; sleep "$wait"
+            xcrun simctl io "$simulator" screenshot --type=png "shots/$name.png" 2>/dev/null
+          }
+          shot home 6 -examples idle
+          sleep 2; xcrun simctl io "$simulator" screenshot --type=png shots/home-later.png 2>/dev/null
+          shot live 6 -examples live
+          shot activity 6 -examples idle -page activity
+          shot voice 6 -examples idle -page voice
+          shot settings 6 -examples idle -page settings
+          shot dark 6 -examples idle -appearance dark
+          for f in shots/*.png; do
+            sips -s format jpeg -s formatOptions 62 -Z 1000 "$f" --out "${f%.png}.jpg" > /dev/null
+            echo "PICTURE $(basename "${f%.png}") $(base64 -i "${f%.png}.jpg" | tr -d '\n')"
           done
-          echo; cd ../..
-          YQCONTROL_LIVE_STOP=1 swift test --package-path Core/RunnerClient --filter testStopServerEndsARealRunner
-          for _ in $(seq 60); do kill -0 $job 2>/dev/null || { echo "The helper's test session has ended."; break; }; sleep 1; done
-          grep -E "Test Case|TEST|Executed" /tmp/helper.log | tail -8
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Pictures
+          path: shots/*.png

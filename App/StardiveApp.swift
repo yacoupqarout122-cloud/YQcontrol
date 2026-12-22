@@ -7,18 +7,35 @@ import SwiftUI
 @main
 struct StardiveApp: App {
     @StateObject private var session = SessionController.shared
+    @AppStorage(Appearance.key) private var appearance = Appearance.light
 
     init() {
+        if let title = UIFont(name: Font.YQWeight.bold.rawValue, size: 17) {
+            UINavigationBar.appearance().titleTextAttributes = [.font: title]
+        }
         #if DEBUG
         DebugServer.shared.start()
+        if let examples = UserDefaults.standard.string(forKey: "examples") {
+            SessionController.shared.showExamples(running: examples == "live")
+        }
+        #endif
+    }
+
+    /// The page to begin with; other than Home only for pictures of the design in the simulator.
+    private var firstPage: Page {
+        #if DEBUG
+        Page.allCases.first { "\($0)" == UserDefaults.standard.string(forKey: "page") } ?? .home
+        #else
+        .home
         #endif
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView(page: firstPage)
                 .environmentObject(session)
-                .preferredColorScheme(.dark)
+                .environment(\.font, .yq(16))
+                .preferredColorScheme(appearance.scheme)
                 .onOpenURL { url in Task { await session.helperOpened(url) } }
         }
     }

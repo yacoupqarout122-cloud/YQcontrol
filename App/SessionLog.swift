@@ -67,6 +67,8 @@ struct LoggedActionModel: ActionModel {
 
     var name: String { model.name }
 
+    func warmUp() async { await model.warmUp() }
+
     func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         let name = name
         let started = Date()

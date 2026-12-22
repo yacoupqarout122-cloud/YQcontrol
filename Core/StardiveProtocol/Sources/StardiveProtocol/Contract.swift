@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): models can open their connection early.
+
 import Foundation
 
 // The contract between Stardive's parts. Each part lives in its own package under Core/ and
@@ -217,6 +219,13 @@ public protocol ActionModel: Sendable {
     /// Streams the actions the model can decide from `request.observation`, in order. Ending the
     /// consuming task cancels the network request.
     func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error>
+
+    /// Opens the connection ahead of the next request, which then starts sooner. Asks nothing.
+    func warmUp() async
+}
+
+extension ActionModel {
+    public func warmUp() async {}
 }
 
 // MARK: - Speech
