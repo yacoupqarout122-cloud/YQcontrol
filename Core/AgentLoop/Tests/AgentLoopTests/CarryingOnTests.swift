@@ -207,6 +207,28 @@ final class CarryingOnTests: XCTestCase {
         await h.loop.stop()
     }
 
+    // MARK: Other sound
+
+    func testATaskTakesNoNoticeOfWhatAVideoSays() async {
+        let h = harness(screen: Screens.calculator)
+        h.model.reply(steps: [.emit(.tap(element: 2)), .stayOpen])
+        h.model.reply(.done(summary: "Pressed them"))
+        await h.say("press seven eight")
+        await eventually("the first tap") { h.phone.performed.count == 1 }
+        let before = h.statuses.count
+        for talk in ["\u{2026}", "so this is my morning routine"] { await h.loop.handle(partial: talk, overOtherSound: true) }
+        await h.loop.handle(utterance: "So this is my morning routine.", overOtherSound: true)
+        XCTAssertEqual(h.statuses.count, before)
+        XCTAssertEqual(h.model.requests.count, 1)
+
+        // "Stop" is heard all the same, and so is everything once the other sound has ended.
+        await h.loop.handle(partial: "stop", overOtherSound: true)
+        await h.status("paused") { $0 == .paused(hearing: "stop") }
+        await h.loop.handle(utterance: "Shop.", overOtherSound: true)
+        await h.status("done") { $0.label == "Done" }
+        XCTAssertEqual(h.instructions, ["press seven eight", "press seven eight"], "it was no stop after all")
+    }
+
     // MARK: Waits, and closing everything
 
     func testAWaitShowsWhenItEnds() async {

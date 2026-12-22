@@ -628,21 +628,23 @@ final class SessionController: ObservableObject {
 
     private func receive(_ event: SpeechEvent, from loop: AgentLoop) async {
         guard self.loop === loop, !isStopping else { return }
+        let otherSound = AVAudioSession.sharedInstance().isOtherAudioPlaying
         switch event {
         case .partial(let text):
+            guard await loop.takes(text, overOtherSound: otherSound) else { return }
             keepWarm()
             if phase == .listening, label != "Paused" { show(.listening, label == "Question" ? label : "Listening", heard: text) }
-            await loop.handle(partial: text)
+            await loop.handle(partial: text, overOtherSound: otherSound)
         case .utterance(let text):
-            // What a video says while a loop runs is no command.
-            guard await loop.takes(text) else {
-                await loop.handle(utterance: text)
+            // What a video says while something is being done is no command.
+            guard await loop.takes(text, overOtherSound: otherSound) else {
+                await loop.handle(utterance: text, overOtherSound: otherSound)
                 return
             }
             utterances.append(text)
             if !SpokenCommand.isRemark(text) { history.began(text, typed: false) }
             log.add("heard: \(text)")
-            await loop.handle(utterance: text)
+            await loop.handle(utterance: text, overOtherSound: otherSound)
         case .failed(let reason):
             log.add("speech failed: \(reason)")
             problem = reason
@@ -797,7 +799,7 @@ final class SessionController: ObservableObject {
         guard running else { return }
         isRunning = true
         if looping {
-            show(.acting, "Looping", heard: "Scroll to the next video \u{00B7} 12 done", until: now.addingTimeInterval(3600))
+            show(.acting, "Looping", heard: "Scroll to the next video \u{00B7} 12 done", until: now.addingTimeInterval(14))
         } else {
             show(.acting, "Tapping", heard: "Open Maps and find coffee near me")
         }

@@ -40,7 +40,7 @@ struct VoiceView: View {
 
                 Group {
                     brain.arrives(1)
-                    SettingGroup(title: "Language") { LanguageChoices() }.arrives(2)
+                    SettingGroup(title: "Language") { LanguageChoices(showsDefault: true) }.arrives(2)
                     SettingGroup(title: "When you pause", note: "How long it waits in silence before it takes your sentence as finished. “Stop” always counts at once.") {
                         Segments(options: Patience.allCases, title: \.title, chosen: $patience)
                     }
@@ -170,6 +170,8 @@ struct VoiceView: View {
 
 /// The languages to speak, with what each choice means.
 struct LanguageChoices: View {
+    /// Whether English is marked before anything was chosen.
+    var showsDefault = false
     @AppStorage(SpokenLanguage.key) private var chosen = ""
 
     private let rows: [(language: SpokenLanguage, symbol: String, detail: String)] = [
@@ -182,7 +184,7 @@ struct LanguageChoices: View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.language) { index, row in
                 if index > 0 { RowDivider() }
-                let isChosen = chosen == row.language.rawValue
+                let isChosen = chosen == row.language.rawValue || (showsDefault && chosen.isEmpty && row.language == .english)
                 Button {
                     withAnimation(.smooth(duration: 0.3)) { chosen = row.language.rawValue }
                 } label: {

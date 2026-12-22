@@ -179,12 +179,12 @@ public actor AgentLoop {
 
     /// Acts on a finished utterance: a local command runs at once, anything else interrupts the
     /// running task and starts a turn. Returns immediately; the work runs in a task the loop owns.
-    /// `isTyped` text is always meant for the loop, whatever it says.
-    public func handle(utterance: String, isTyped: Bool = false) {
+    /// `isTyped` text is always meant for the loop, whatever it says. For `overOtherSound`, see `takes`.
+    public func handle(utterance: String, isTyped: Bool = false, overOtherSound: Bool = false) {
         let heard = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !heard.isEmpty else { return }
-        if isLooping, !isTyped, !LocalCommand.isAddressed(heard) {
-            if routineIsPaused { resume() }
+        guard isTyped || takes(heard, overOtherSound: overOtherSound) else {
+            if routineIsPaused || pausedAssignmentID != nil { resume() }
             return
         }
         if let rest = LocalCommand.afterStop(heard, anywhere: isLooping) {
@@ -219,8 +219,13 @@ public actor AgentLoop {
         begin(heard, isSpoken: true, at: now)
     }
 
-    /// Whether an utterance will be acted on. Not so for what a video says while a loop runs.
-    public func takes(_ utterance: String) -> Bool { !isLooping || LocalCommand.isAddressed(utterance) }
+    /// Whether an utterance will be acted on. While a loop runs, or a task runs `overOtherSound`, the
+    /// microphone may hear a video or music; words that ask for nothing are then taken for that.
+    public func takes(_ utterance: String, overOtherSound: Bool = false) -> Bool {
+        if isLooping { return LocalCommand.isAddressed(utterance) }
+        guard overOtherSound, let current = assignment, current.isSpoken, current.endedAt == nil, current.question == nil else { return true }
+        return LocalCommand.isAddressed(utterance) || LocalCommand.corrects(utterance)
+    }
 
     /// Starts a turn on `heard`: a correction of the current task while it accepts one,
     /// otherwise a fresh task. `isSpoken` is false when `heard` is the transcript so far of a
@@ -278,9 +283,9 @@ public actor AgentLoop {
     /// next reuses the look if it is still that fresh, saving one observation. During a countdown, the first partial cancels the
     /// risky action, because the finished utterance would arrive too late to stop it; the task
     /// stays open to correction by that utterance.
-    public func handle(partial: String) {
+    public func handle(partial: String, overOtherSound: Bool = false) {
         let heard = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !heard.isEmpty else { return }
+        guard !heard.isEmpty, takes(heard, overOtherSound: overOtherSound) else { return }
         if isLooping {
             pauseLoop(hearing: heard)
             return
@@ -341,10 +346,8 @@ public actor AgentLoop {
         return true
     }
 
-    /// Holds the loop while the user speaks to it. What a video says goes on unheard, and so does
-    /// speech that has no words yet.
+    /// Holds the loop while the user speaks to it.
     private func pauseLoop(hearing heard: String) {
-        guard LocalCommand.isAddressed(heard) else { return }
         if !routineIsPaused {
             routineIsPaused = true
             work?.cancel()

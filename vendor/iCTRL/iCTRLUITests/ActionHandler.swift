@@ -1896,16 +1896,28 @@ class ActionHandler {
             usleep(900_000)
         }
         struct Card { let bundle: String; let frame: CGRect }
+        /// One look at the whole switcher; asking each card on its own would take seconds.
         func cards() -> [Card] {
+            var root: XCUIElementSnapshot?
+            _ = ObjCException.catching { root = try? springboard.snapshot() }
             var found: [Card] = []
-            _ = ObjCException.catching {
-                let query = springboard.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'card:'"))
-                for element in query.allElementsBoundByIndex {
-                    let parts = element.identifier.split(separator: ":")
-                    if parts.count > 1 { found.append(Card(bundle: String(parts[1]), frame: element.frame)) }
+            var waiting = root.map { [$0] } ?? []
+            while let element = waiting.popLast() {
+                let parts = element.identifier.split(separator: ":")
+                if parts.first == "card", parts.count > 1 {
+                    found.append(Card(bundle: String(parts[1]), frame: element.frame))
+                } else {
+                    waiting += element.children
                 }
             }
             return found
+        }
+        /// Where a card can be touched: the middle of what the newer cards, which lie over it from the
+        /// right, leave free. Nil when that is too little.
+        func touchable(_ card: Card, among all: [Card]) -> CGFloat? {
+            let covered = all.map(\.frame.minX).filter { $0 > card.frame.minX + 1 }.min() ?? .infinity
+            let left = max(card.frame.minX, 12), right = min(card.frame.maxX, covered, size.width - 12)
+            return right - left >= 24 ? (left + right) / 2 : nil
         }
         func flickAway(_ x: CGFloat) {
             touch("Close App", [(CGPoint(x: x, y: size.height * 0.52), 0), (CGPoint(x: x, y: size.height * 0.3), 0.07), (CGPoint(x: x, y: size.height * 0.04), 0.15)])
@@ -1929,20 +1941,20 @@ class ActionHandler {
         }
         var closed = 0
         var stuck = 0
-        while closed < 80, stuck < 6 {
+        var before = Int.max
+        while stuck < 6 {
             let now = cards()
+            if before != .max, now.count < before { closed += before - now.count; stuck = 0 } else { stuck += 1 }
+            before = now.count
             guard let next = now.map(turn).min() else { break }
-            let wanted = now.filter { turn($0) == next }
-            let reachable = wanted.filter { $0.frame.midX > size.width * 0.08 && $0.frame.midX < size.width * 0.92 }
-            guard let card = reachable.min(by: { abs($0.frame.midX - size.width / 2) < abs($1.frame.midX - size.width / 2) }) else {
-                // Older apps wait to the left: bring them into view.
+            let within = now.filter { turn($0) == next }.compactMap { touchable($0, among: now) }
+            if let x = within.min(by: { abs($0 - size.width / 2) < abs($1 - size.width / 2) }) {
+                flickAway(x)
+            } else {
+                // The older apps wait to the left: bring them into view.
                 touch("Older Apps", [(CGPoint(x: size.width * 0.25, y: size.height * 0.5), 0), (CGPoint(x: size.width * 0.8, y: size.height * 0.5), 0.25)])
                 usleep(500_000)
-                stuck += 1
-                continue
             }
-            flickAway(card.frame.midX)
-            if cards().count < now.count { closed += 1; stuck = 0 } else { stuck += 1 }
         }
         log.append("🧹 clear_apps: closed \(closed), ending")
         _ = pressHome()
