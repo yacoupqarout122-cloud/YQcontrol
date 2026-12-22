@@ -1,0 +1,25 @@
+name: Voice samples
+on:
+  push:
+    branches: [voices]
+permissions:
+  contents: read
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the engine and the voices
+        run: |
+          sudo apt-get install -y -q ffmpeg > /dev/null
+          python3 -m venv v && . v/bin/activate
+          pip install -q sherpa-onnx soundfile numpy librosa faster-whisper speechmos
+          curl -s "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/tts-models" | grep -oE '"name": "[^"]*(pocket|supertonic|nabra|kokoro)[^"]*"' || true
+          for n in sherpa-onnx-supertonic-3-tts-int8-2026-05-11 nabra-82m-arabic-int8 kokoro-multi-lang-v1_0 sherpa-onnx-pocket-tts-2026-01-26; do
+            curl -fsSL -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$n.tar.bz2" && tar xf m.tar.bz2 && du -sh "$n" && ls -R "$n" | head -40 || echo "NO $n"
+          done
+      - name: Speak
+        run: . v/bin/activate && python samples.py
