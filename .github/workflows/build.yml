@@ -1,0 +1,43 @@
+name: Build YQcontrol
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+      - name: Test the task engine and the speech code
+        run: |
+          swift test --package-path Core/AgentLoop
+          swift test --package-path Core/SonioxSpeech
+      - name: Build the app, unsigned
+        run: |
+          set -o pipefail
+          # The identifier of the app already on the phone, so this installs over it and keeps its keys.
+          echo 'STARDIVE_BUNDLE_PREFIX = io.github.danielou1208' > Config/Local.xcconfig
+          xcodegen generate
+          xcodebuild build -project Stardive.xcodeproj -scheme Stardive -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO \
+            | tee build.log | grep -E 'error:|warning: .*(App|Core|Shared|Widgets)/|BUILD' || { grep -B2 -A8 'error:' build.log; exit 1; }
+      - name: Pack
+        run: |
+          app=DerivedData/Build/Products/Release-iphoneos/Stardive.app
+          test -f "$app/Metadata.appintents/extract.actionsdata" # without it there are no shortcuts
+          test -d "$app/PlugIns/StardiveWidgets.appex"
+          mkdir Payload && cp -R "$app" Payload/ && cp LICENSE NOTICE Payload/Stardive.app/
+          zip -qry Stardive.ipa Payload && shasum -a 256 Stardive.ipa
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: YQcontrol
+          path: Stardive.ipa
+          if-no-files-found: error
