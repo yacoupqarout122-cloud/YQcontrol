@@ -14,7 +14,12 @@ struct DarkCard<Content: View>: View {
             .background {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Theme.card)
-                    .overlay { WaveField(loudness: loudness).clipShape(.rect(cornerRadius: radius, style: .continuous)) }
+                    .overlay {
+                        WaveField(loudness: loudness)
+                            // Fainter behind the words, which begin on the left.
+                            .mask(LinearGradient(colors: [.white.opacity(0.25), .white], startPoint: .leading, endPoint: .trailing))
+                            .clipShape(.rect(cornerRadius: radius, style: .continuous))
+                    }
                     .shadow(color: .black.opacity(0.16), radius: 18, y: 10)
             }
     }
