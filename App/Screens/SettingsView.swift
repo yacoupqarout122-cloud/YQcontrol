@@ -57,10 +57,10 @@ struct SettingsView: View {
                         HStack(spacing: 10) {
                             Text(saved[provider] == true ? "Saved" : "Add")
                                 .font(.yq(12, .semibold, relativeTo: .caption))
-                                .foregroundStyle(saved[provider] == true ? Theme.quiet : .white)
+                                .foregroundStyle(saved[provider] == true ? Theme.quiet : Theme.onSolid)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .background(saved[provider] == true ? Theme.mist : Theme.card, in: .capsule)
+                                .background(saved[provider] == true ? Theme.mist : Theme.solid, in: .capsule)
                             Chevron()
                         }
                     }
@@ -124,9 +124,9 @@ struct SettingsView: View {
                     } label: {
                         Text(option.title)
                             .font(.yq(13, .semibold, relativeTo: .footnote))
-                            .foregroundStyle(isChosen ? .white : Theme.quiet)
+                            .foregroundStyle(isChosen ? Theme.onSolid : Theme.quiet)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(isChosen ? Theme.card : Theme.mist, in: .rect(cornerRadius: 14, style: .continuous))
+                            .background(isChosen ? Theme.solid : Theme.mist, in: .rect(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -190,7 +190,7 @@ struct SettingsView: View {
 }
 
 /// The steps of the shortcut that starts iCTRL and YQcontrol together.
-private struct ShortcutGuide: View {
+struct ShortcutGuide: View {
     @Environment(\.openURL) private var openURL
     @State private var copied = false
 
@@ -205,7 +205,7 @@ private struct ShortcutGuide: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                DarkCard {
+                DarkCard(isCalm: true) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Start it from anywhere")
                             .font(.yq(21, .bold, relativeTo: .title2))

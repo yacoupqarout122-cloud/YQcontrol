@@ -89,10 +89,16 @@ jobs:
           shot home 6 -examples idle
           sleep 2; xcrun simctl io "$simulator" screenshot --type=png shots/home-later.png 2>/dev/null
           shot live 6 -examples live
+          xcrun simctl launch "$simulator" com.apple.Preferences > /dev/null; sleep 4
+          xcrun simctl io "$simulator" screenshot --type=png shots/island.png 2>/dev/null
           shot activity 6 -examples idle -page activity
           shot voice 6 -examples idle -page voice
           shot settings 6 -examples idle -page settings
           shot dark 6 -examples idle -appearance dark
+          shot dark-activity 6 -examples idle -appearance dark -page activity
+          shot guide 6 -screen guide
+          shot key 6 -screen key
+          shot models 9 -screen models
           for f in shots/*.png; do
             sips -s format jpeg -s formatOptions 62 -Z 1000 "$f" --out "${f%.png}.jpg" > /dev/null
             echo "PICTURE $(basename "${f%.png}") $(base64 -i "${f%.png}.jpg" | tr -d '\n')"

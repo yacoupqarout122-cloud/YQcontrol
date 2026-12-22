@@ -6,6 +6,8 @@ import SwiftUI
 struct DarkCard<Content: View>: View {
     var radius: CGFloat = 28
     var loudness: Loudness?
+    /// Fainter lines, for cards with small text all over.
+    var isCalm = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -15,7 +17,7 @@ struct DarkCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(Theme.card)
                     .overlay {
-                        WaveField(loudness: loudness)
+                        WaveField(color: .white.opacity(isCalm ? 0.17 : 0.32), loudness: loudness)
                             // Fainter behind the words, which begin on the left.
                             .mask(LinearGradient(colors: [.white.opacity(0.25), .white], startPoint: .leading, endPoint: .trailing))
                             .clipShape(.rect(cornerRadius: radius, style: .continuous))
@@ -191,8 +193,8 @@ struct RowDivider: View {
 
 /// The filled button of the design.
 struct SolidButtonStyle: ButtonStyle {
-    var fill = Theme.card
-    var text = Color.white
+    var fill = Theme.solid
+    var text = Theme.onSolid
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

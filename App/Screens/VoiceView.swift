@@ -65,7 +65,7 @@ struct VoiceView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle(title: "Brain")
             Button { showingActions = true } label: {
-                DarkCard {
+                DarkCard(isCalm: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack {
                             IconDisc(symbol: isAutomatic ? "bolt.fill" : "brain", size: 48)
@@ -152,9 +152,9 @@ struct VoiceView: View {
                     if isChosen {
                         Image(systemName: "checkmark")
                             .font(.system(size: 11, weight: .heavy))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onSolid)
                             .frame(width: 26, height: 26)
-                            .background(Theme.card, in: .circle)
+                            .background(Theme.solid, in: .circle)
                             .transition(.scale.combined(with: .opacity))
                     }
                 }

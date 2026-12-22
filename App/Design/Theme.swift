@@ -15,6 +15,11 @@ enum Theme {
     static let mist = adaptive(0xEAEFFC, 0x2A2C37)
     /// The charcoal cards, dark in both appearances.
     static let card = adaptive(0x2A2A2D, 0x2B2B31)
+    /// The typing field, which lies over a charcoal card.
+    static let field = adaptive(0xFFFFFF, 0x3D3E48)
+    /// Filled buttons and marks, and what is written on them.
+    static let solid = adaptive(0x2A2A2D, 0xF3F4F7)
+    static let onSolid = adaptive(0xFFFFFF, 0x2A2A2D)
     /// What stands on a white disc or button.
     static let coal = Color(uiColor: UIColor(rgb: 0x2A2A2D))
     /// The steel-blue ring around the Talk button.

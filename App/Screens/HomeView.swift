@@ -214,9 +214,9 @@ private struct CommandField: View {
             Button { send() } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onSolid)
                     .frame(width: 44, height: 44)
-                    .background(Theme.card.opacity(isEmpty ? 0.32 : 1), in: .rect(cornerRadius: 14, style: .continuous))
+                    .background(Theme.solid.opacity(isEmpty ? 0.32 : 1), in: .rect(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(PressStyle(scale: 0.9))
             .disabled(isEmpty)
@@ -227,7 +227,7 @@ private struct CommandField: View {
         .padding(.leading, 18)
         .padding(.trailing, 7)
         .frame(minHeight: 58)
-        .paperCard(radius: 20)
+        .paperCard(radius: 20, fill: Theme.field)
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(Theme.ring, lineWidth: 2)
@@ -288,7 +288,7 @@ private struct SetupCard: View {
 /// The square box of the design, ticked, marked or empty.
 struct CheckBox: View {
     var symbol: String?
-    var fill = Theme.card
+    var fill = Theme.solid
 
     var body: some View {
         ZStack {
@@ -299,7 +299,7 @@ struct CheckBox: View {
             if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .heavy))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onSolid)
                     .transition(.scale.combined(with: .opacity))
             }
         }
@@ -382,9 +382,9 @@ private struct QuickCard: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(isDark ? Theme.coal : .white)
+                    .foregroundStyle(isDark ? Theme.coal : Theme.onSolid)
                     .frame(width: 34, height: 34)
-                    .background(isDark ? .white : Theme.card, in: .circle)
+                    .background(isDark ? .white : Theme.solid, in: .circle)
             }
             .padding(.top, 6)
         }
@@ -429,7 +429,7 @@ private struct RecentCommands: View {
 
     private func row(_ entry: History.Entry) -> some View {
         HStack(spacing: 14) {
-            CheckBox(symbol: entry.state == .stopped ? nil : entry.symbol, fill: entry.state == .failed ? Theme.danger : Theme.card)
+            CheckBox(symbol: entry.state == .stopped ? nil : entry.symbol, fill: entry.state == .failed ? Theme.danger : Theme.solid)
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.text)
                     .font(.yq(14, .semibold))

@@ -30,9 +30,22 @@ struct StardiveApp: App {
         #endif
     }
 
+    @ViewBuilder private var firstScreen: some View {
+        #if DEBUG
+        switch UserDefaults.standard.string(forKey: "screen") {
+        case "guide": NavigationStack { ShortcutGuide() }.tint(Theme.ink)
+        case "key": NavigationStack { KeyEditor(provider: .openRouter, saved: .constant(false)) }.tint(Theme.ink)
+        case "models": ActionModelPicker(catalog: session.actionCatalog)
+        default: RootView(page: firstPage)
+        }
+        #else
+        RootView(page: firstPage)
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            RootView(page: firstPage)
+            firstScreen
                 .environmentObject(session)
                 .environment(\.font, .yq(16))
                 .preferredColorScheme(appearance.scheme)

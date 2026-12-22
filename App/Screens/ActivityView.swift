@@ -79,17 +79,17 @@ struct ActivityView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         Circle()
-                            .fill(isChosen ? .white : Theme.ink.opacity(0.55))
+                            .fill(isChosen ? Theme.onSolid : Theme.ink.opacity(0.55))
                             .frame(width: 5, height: 5)
                             .opacity(hasEntries(on: date) || isChosen ? 1 : 0)
                     }
-                    .foregroundStyle(isChosen ? .white : Theme.quiet)
+                    .foregroundStyle(isChosen ? Theme.onSolid : Theme.quiet)
                     .padding(.vertical, 13)
                     .frame(maxWidth: .infinity)
                     .background {
                         if isChosen {
                             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .fill(Theme.card)
+                                .fill(Theme.solid)
                                 .shadow(color: .black.opacity(0.24), radius: 12, y: 8)
                                 .matchedGeometryEffect(id: "day", in: space)
                         }
@@ -149,7 +149,7 @@ private struct TimelineRow: View {
 
             Group {
                 if isFirst {
-                    DarkCard(radius: 26, loudness: entry.state == .running ? loudness : nil) { words(isDark: true).padding(18) }
+                    DarkCard(radius: 26, loudness: entry.state == .running ? loudness : nil, isCalm: true) { words(isDark: true).padding(18) }
                         .padding(.bottom, 22)
                 } else {
                     words(isDark: false)

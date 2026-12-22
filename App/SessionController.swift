@@ -733,6 +733,10 @@ final class SessionController: ObservableObject {
         isRunning = true
         show(.acting, "Tapping", heard: "Open Maps and find coffee near me")
         loudness.level = 0.55
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            await island.start(.init(phase: .acting, label: "Tapping", heard: heard))
+        }
     }
     #endif
 }
