@@ -80,6 +80,8 @@ final class SessionController: ObservableObject {
     /// False in a session started by typing: its microphone only keeps the app alive.
     @Published private(set) var listens = true
     private var startedInBackground = false
+    /// Whether the microphone still has to be opened for the first time while another app is in front.
+    private var opensMicBehindOthers = false
     private var lastTask: TaskMetrics?
     private var log = SessionLog()
 
@@ -108,6 +110,7 @@ final class SessionController: ObservableObject {
         isStarting = true
         listens = listening
         startedInBackground = inBackground
+        opensMicBehindOthers = inBackground
         defer {
             startup = nil
             isStarting = false
@@ -321,10 +324,10 @@ final class SessionController: ObservableObject {
         await recognizer?.stop()
     }
 
-    private func detachInput() -> (any SpeechRecognizing)? {
+    private func detachInput(keepingSession: Bool = false) -> (any SpeechRecognizing)? {
         speechTask?.cancel()
         speechTask = nil
-        mic.stop()
+        mic.stop(keepingSession: keepingSession)
         appleSpeech?.stop()
         appleSpeech = nil
         let previous = recognizer
@@ -336,7 +339,7 @@ final class SessionController: ObservableObject {
         inputMonitor = AudioInputMonitor(engine: { [weak self] in self?.mic.engine }, pause: { [weak self] in
             guard let self, let loop = self.loop else { return }
             // Never join the start of a command from the old route to speech after the gap.
-            let previous = self.detachInput()
+            let previous = self.detachInput(keepingSession: true)
             self.level = 0
             self.show(.thinking, "Mic paused", heard: "Waiting for microphone input.")
             Task {
@@ -345,6 +348,7 @@ final class SessionController: ObservableObject {
             }
         }, resume: { [weak self] in
             guard let self, self.isRunning, let loop = self.loop else { throw CancellationError() }
+            self.opensMicBehindOthers = UIApplication.shared.applicationState != .active
             if listening {
                 try self.prepareSpeech()
                 try await self.startListening(loop: loop)
@@ -434,14 +438,71 @@ final class SessionController: ObservableObject {
         }
     }
 
-    /// Siri can hold the microphone for a moment after it has run the shortcut, so a session
-    /// started that way tries for three seconds.
+    /// Opens the microphone. For a shortcut it first tries behind the app in front. When iOS
+    /// refuses, iCTRL brings this app forward for the moment it takes, and then goes back.
     private func openMic(_ output: MicCapture.Output = .meterOnly) async throws {
-        for _ in 0..<(startedInBackground ? 10 : 0) {
-            if (try? mic.start(output)) != nil { return }
-            try await Task.sleep(for: .milliseconds(300))
+        guard opensMicBehindOthers else { return try mic.start(output) }
+        opensMicBehindOthers = false
+        for request in MicCapture.Request.allCases {
+            do {
+                try mic.start(output, request: request)
+                if await micDelivers() {
+                    log.add("microphone opened in the background (\(request))")
+                    return
+                }
+                log.add("microphone in the background (\(request)): silent")
+            } catch {
+                log.add("microphone in the background (\(request)): \((error as NSError).code)")
+            }
+            mic.stop()
+            try Task.checkCancellation()
         }
-        try mic.start(output)
+        let previous = try await comeToFront()
+        do {
+            // Siri can hold the microphone for a moment after it has run the shortcut.
+            for _ in 0..<10 {
+                if (try? mic.start(output)) != nil { break }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            try mic.start(output)
+            guard await micDelivers() else { throw Failure.needsApp("The microphone is silent. Try again.") }
+        } catch {
+            await goBack(to: previous)
+            throw error
+        }
+        log.add("microphone opened in front")
+        await goBack(to: previous)
+    }
+
+    /// Whether sound arrives from the microphone that was just opened.
+    private func micDelivers() async -> Bool {
+        let before = mic.stats.buffers
+        for _ in 0..<15 {
+            try? await Task.sleep(for: .milliseconds(100))
+            if mic.stats.buffers > before { return true }
+        }
+        return false
+    }
+
+    /// Has iCTRL open this app, like a tap on its icon. Returns the app that was in front before.
+    private func comeToFront() async throws -> String? {
+        let refused = Failure.needsApp("iOS didn't allow the microphone. Open YQcontrol and tap Talk.")
+        guard let phone, let own = Bundle.main.bundleIdentifier else { throw refused }
+        let info = try? await phone.call("device_info", timeout: 5)
+        let previous = info?["system"]?["foreground_app"]?.stringValue
+        _ = try await phone.call("activate_app", ["bundle_id": .string(own)], timeout: 10)
+        for _ in 0..<50 {
+            if UIApplication.shared.applicationState == .active { return previous }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw refused
+    }
+
+    private func goBack(to app: String?) async {
+        guard let phone else { return }
+        if let app, app != Bundle.main.bundleIdentifier, app != "com.apple.springboard", !app.lowercased().contains("xctrunner"),
+           (try? await phone.call("activate_app", ["bundle_id": .string(app)], timeout: 10)) != nil { return }
+        _ = try? await phone.call("home", timeout: 10)
     }
 
     private func startListening(loop: AgentLoop) async throws {
@@ -572,7 +633,10 @@ final class SessionController: ObservableObject {
     }
 
     private func describe(_ error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        if (error as NSError).domain == NSOSStatusErrorDomain {
+            return "iOS refused the microphone (\((error as NSError).code)). Open YQcontrol and tap Talk."
+        }
+        return (error as? LocalizedError)?.errorDescription ?? "\(error)"
     }
 
     // MARK: - Status

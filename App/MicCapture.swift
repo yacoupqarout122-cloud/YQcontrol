@@ -18,7 +18,18 @@ final class MicCapture {
     static let clearVoiceKey = "clearVoice"
     private static var clearsVoice: Bool { UserDefaults.standard.object(forKey: clearVoiceKey) as? Bool ?? true }
 
+    /// How to ask iOS for the microphone.
+    enum Request: CaseIterable {
+        /// Playing and recording, mixed with other apps' sound. iOS refuses this to an app that is
+        /// not in front ("cannot start playing", 561015905).
+        case mixed
+        /// Recording alone, which an `AudioRecordingIntent` may start behind other apps, and then
+        /// `mixed`. Recording alone would silence other apps, and end when one of them plays sound.
+        case recordingFirst
+    }
+
     private(set) var engine: AVAudioEngine?
+    private var sessionIsActive = false
     private var clearStarts: [ContinuousClock.Instant] = []
     private let lock = NSLock()
     private var buffers = 0
@@ -30,12 +41,23 @@ final class MicCapture {
         return (buffers, latestLevel)
     }
 
-    func start(_ output: Output = .meterOnly) throws {
+    func start(_ output: Output = .meterOnly, request: Request = .mixed) throws {
         guard engine == nil else { return }
         let session = AVAudioSession.sharedInstance()
-        // Mixing keeps other apps' audio playing while we listen.
-        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
-        try session.setActive(true)
+        do {
+            if request == .recordingFirst {
+                try session.setCategory(.record, mode: .default, options: [])
+                try session.setActive(true)
+                sessionIsActive = true
+            }
+            // Mixing keeps other apps' audio playing while we listen.
+            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
+            try session.setActive(true)
+            sessionIsActive = true
+        } catch {
+            stop()
+            throw error
+        }
 
         if Self.clearsVoice, !restartsTooOften() {
             do {
@@ -49,8 +71,7 @@ final class MicCapture {
         do {
             try open(output, clearVoice: false)
         } catch {
-            close()
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            stop()
             throw error
         }
     }
@@ -97,9 +118,12 @@ final class MicCapture {
         engine.stop()
     }
 
-    func stop() {
-        guard engine != nil else { return }
+    /// `keepingSession` is for replacing the engine: behind other apps, iOS might not give the
+    /// session back once it has been let go.
+    func stop(keepingSession: Bool = false) {
         close()
+        guard sessionIsActive, !keepingSession else { return }
+        sessionIsActive = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
