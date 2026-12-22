@@ -105,15 +105,17 @@ jobs:
             xcrun simctl launch "$simulator" $app "$@" > /dev/null; sleep "$wait"
             xcrun simctl io "$simulator" screenshot --type=png "shots/$name.png" 2>/dev/null
           }
-          shot home 6 -examples idle
-          sleep 2; xcrun simctl io "$simulator" screenshot --type=png shots/home-later.png 2>/dev/null
+          shot home 6 -examples idle -spokenLanguage both
+          shot language 6 -examples idle
+          shot problem 6 -examples idle -spokenLanguage both -problem "iCTRL didn't start. If it asked for your passcode, try again. If the iPhone was restarted, run Setup.cmd on the PC first."
           shot live 6 -examples live
+          shot loop 6 -examples loop
           xcrun simctl launch "$simulator" com.apple.Preferences > /dev/null; sleep 4
           xcrun simctl io "$simulator" screenshot --type=png shots/island.png 2>/dev/null
           shot activity 6 -examples idle -page activity
           shot voice 6 -examples idle -page voice
           shot settings 6 -examples idle -page settings
-          shot dark 6 -examples idle -appearance dark
+          shot dark 6 -examples loop -appearance dark
           shot dark-activity 6 -examples idle -appearance dark -page activity
           shot guide 6 -screen guide
           shot key 6 -screen key

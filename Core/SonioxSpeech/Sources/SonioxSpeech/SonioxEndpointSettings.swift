@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): a setting that hears sentences to the end.
+
 import Foundation
 
 /// How quickly an utterance ends after the user stops speaking.
@@ -28,6 +30,13 @@ public struct SonioxEndpointSettings: Sendable, Equatable {
     /// to finalize. Keep it above `maxDelay` so that Soniox's marker normally comes first. `nil` turns the
     /// fallback off. Defaults to 2 s.
     public var fallbackDelay: Duration?
+
+    /// Lets people pause in the middle of a sentence. `factor` 1 is normal, more waits longer.
+    public static func patient(_ factor: Double = 1) -> SonioxEndpointSettings {
+        let longest = min(max(2.2 * factor, 1), 3)
+        return SonioxEndpointSettings(latencyAdjustmentLevel: 0, sensitivity: factor < 1 ? 0 : -0.3,
+                                      maxDelay: .milliseconds(Int(longest * 1000)), fallbackDelay: .milliseconds(Int(longest * 1000) + 700))
+    }
 
     public init(
         latencyAdjustmentLevel: Int = 2,

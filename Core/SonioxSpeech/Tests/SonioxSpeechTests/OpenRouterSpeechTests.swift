@@ -6,7 +6,8 @@ import XCTest
 @testable import SonioxSpeech
 
 final class OpenRouterSpeechTests: XCTestCase {
-    private let silence = Data(repeating: 0, count: 25_600)
+    /// 1.4 seconds: what ends a sentence.
+    private let silence = Data(repeating: 0, count: 44_800)
     private let speech = audio(6_400)
 
     func testClipBoundariesAndWAVAcrossOddSizedBuffers() throws {
@@ -14,7 +15,7 @@ final class OpenRouterSpeechTests: XCTestCase {
         let input = silence + speech + silence + speech + silence
         var clips: [Data] = []
         for start in stride(from: 0, to: input.count, by: 777) {
-            clips += try recorder.append(input[start..<min(start + 777, input.count)])
+            clips += recorder.append(input[start..<min(start + 777, input.count)])
         }
         XCTAssertEqual(clips.count, 2)
         let clip = try XCTUnwrap(clips.first)
@@ -29,18 +30,39 @@ final class OpenRouterSpeechTests: XCTestCase {
 
     func testSpeechIsNoticedBeforeItEndsAndAShortPauseDoesNotSplitIt() throws {
         var recorder = CommandAudio()
-        XCTAssertTrue(try recorder.append(silence + speech.prefix(640)).isEmpty)
+        XCTAssertTrue(recorder.append(silence + speech.prefix(640)).isEmpty)
         XCTAssertFalse(recorder.isSpeaking, "a click")
-        XCTAssertTrue(try recorder.append(speech + silence.prefix(19_200) + speech).isEmpty, "0.6 s to think")
+        XCTAssertTrue(recorder.append(speech + silence.prefix(38_400) + speech).isEmpty, "1.2 s to think")
         XCTAssertTrue(recorder.isSpeaking)
-        XCTAssertEqual(try recorder.append(silence).count, 1)
+        XCTAssertEqual(recorder.append(silence).count, 1)
         XCTAssertFalse(recorder.isSpeaking)
     }
 
-    func testSilenceClicksAndUnboundedNoiseDoNotProduceCommands() throws {
+    func testSilenceClicksAndUnboundedNoiseDoNotProduceCommands() {
         var recorder = CommandAudio()
-        XCTAssertTrue(try recorder.append(silence + speech.prefix(640) + silence).isEmpty)
-        XCTAssertThrowsError(try recorder.append(Data(repeating: 42, count: 32_000 * 31)))
+        XCTAssertTrue(recorder.append(silence + speech.prefix(640) + silence).isEmpty)
+        let noise = Data(repeating: 42, count: 32_000 * 61)
+        XCTAssertTrue(recorder.append(noise).isEmpty, "a minute without a pause is not a command")
+        XCTAssertFalse(recorder.isSpeaking, "the noise is the new quiet")
+        XCTAssertTrue(recorder.append(noise + silence).isEmpty)
+        XCTAssertEqual(recorder.append(speech + silence).count, 1, "and commands are heard again")
+    }
+
+    func testAStopIsNotLostInAVideoThatNeverPauses() {
+        var recorder = CommandAudio()
+        recorder.isOverVideo = true
+        let talk = Data(repeating: 42, count: 32_000 * 20)
+        XCTAssertEqual(recorder.append(talk).count, 2, "cut every eight seconds")
+        XCTAssertEqual(recorder.append(speech + silence.prefix(22_400)).count, 1, "and after 0.7 seconds of quiet")
+    }
+
+    func testPatienceSetsTheSilenceThatEndsASentence() {
+        var quick = CommandAudio(silence: 0.9), patient = CommandAudio(silence: 2.2)
+        XCTAssertEqual(quick.append(speech + silence.prefix(28_800)).count, 1)
+        XCTAssertEqual(patient.append(speech + silence).count, 0)
+        XCTAssertEqual(patient.append(silence).count, 1)
+        XCTAssertGreaterThan(SonioxEndpointSettings.patient(1).maxDelay, SonioxEndpointSettings().maxDelay)
+        XCTAssertLessThanOrEqual(SonioxEndpointSettings.patient(1.6).maxDelay, .seconds(3), "Soniox allows no more")
     }
 
     func testScribeModelsSendPCMAndCommitOnlyOnce() async throws {
@@ -94,7 +116,7 @@ final class OpenRouterSpeechTests: XCTestCase {
     func testFileModelsUseTranscriptionRequestsAndSkipEmptyResults() async throws {
         for model in OpenRouterSpeechRecognizer.Model.allCases where !model.isLive {
             let session = TranscriptionStub.session()
-            let recognizer = OpenRouterSpeechRecognizer(apiKey: "test", model: model, session: session,
+            let recognizer = OpenRouterSpeechRecognizer(apiKey: "test", model: model, language: model == .nova ? "ar" : nil, session: session,
                                                         makeSocket: { _ in fatalError("Unexpected live connection") })
             let recorder = EventRecorder(recognizer.events)
             try await recognizer.start(sampleRate: 16_000)
@@ -115,6 +137,7 @@ final class OpenRouterSpeechTests: XCTestCase {
             defer { stream.close() }
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: stream) as? [String: Any])
             XCTAssertEqual(body["model"] as? String, model.rawValue)
+            XCTAssertEqual(body["language"] as? String, model == .nova ? "ar" : nil)
             let input = try XCTUnwrap(body["input_audio"] as? [String: String])
             XCTAssertEqual(input["format"], "wav")
             let decoded = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(input["data"])))

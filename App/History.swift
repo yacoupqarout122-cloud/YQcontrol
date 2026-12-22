@@ -27,6 +27,7 @@ final class History: ObservableObject {
 
     @Published private(set) var entries: [Entry] = []
     private let file: URL?
+    private var wasInterrupted = false
     private var isKept: Bool { UserDefaults.standard.object(forKey: Self.keepsKey) as? Bool ?? true }
 
     init(file: URL? = History.defaultFile) {
@@ -48,13 +49,19 @@ final class History: ObservableObject {
     func began(_ text: String, typed: Bool) {
         if let first = entries.first, first.state == .running { entries[0].state = .changed }
         entries.insert(Entry(text: text, typed: typed), at: 0)
+        wasInterrupted = false
         trim()
         save()
     }
 
     /// The engine finished a turn. An interrupted turn goes on in the next one, so it changes nothing.
     func ended(_ metrics: TaskMetrics) {
-        guard metrics.outcome != .interrupted else { return }
+        guard metrics.outcome != .interrupted else {
+            if let first = entries.first, metrics.instruction.hasSuffix(first.text) { wasInterrupted = true }
+            return
+        }
+        // A question isn't the end of the task; the answer is a command of its own in this list.
+        guard !metrics.waitsForAnswer else { return }
         let recent = entries.prefix(4)
         guard let index = recent.firstIndex(where: {
             ($0.state == .running || $0.state == .changed) && metrics.instruction.hasSuffix($0.text)
@@ -74,6 +81,14 @@ final class History: ObservableObject {
     func stopped() {
         guard let first = entries.first, first.state == .running else { return }
         entries[0].state = .stopped
+        save()
+    }
+
+    /// Nothing is being worked on any more. What needed no turn of the engine, like "scroll down" or a
+    /// change of the volume, was done; an interrupted turn that nothing followed was not.
+    func settled() {
+        guard let first = entries.first, first.state == .running else { return }
+        entries[0].state = wasInterrupted ? .stopped : .done
         save()
     }
 
@@ -126,6 +141,7 @@ extension History.Entry {
         case .stopped: return "Stopped"
         case .failed: return note.isEmpty ? "Didn't finish" : note
         case .done:
+            if actions == 0 { return "Done" }
             let taps = actions == 1 ? "1 action" : "\(actions) actions"
             return seconds < 0.1 ? "Done · \(taps)" : "Done · \(taps) · \(seconds.formatted(.number.precision(.fractionLength(1)))) s"
         }

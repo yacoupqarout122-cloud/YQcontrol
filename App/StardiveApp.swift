@@ -16,7 +16,7 @@ struct StardiveApp: App {
         #if DEBUG
         DebugServer.shared.start()
         if let examples = UserDefaults.standard.string(forKey: "examples") {
-            SessionController.shared.showExamples(running: examples == "live")
+            SessionController.shared.showExamples(running: examples != "idle", looping: examples == "loop")
         }
         #endif
     }

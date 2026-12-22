@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): waits and loops that count down.
+
 import ActivityKit
 import Foundation
 
@@ -26,6 +28,8 @@ struct StardiveActivityAttributes: ActivityAttributes {
         var heard: String
         /// Whole seconds left before a risky action runs; nil when nothing is pending.
         var countdown: Int?
+        /// When a wait or the pause between two rounds of a loop ends.
+        var until: Date?
     }
 
     var startedAt: Date

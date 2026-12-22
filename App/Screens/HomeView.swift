@@ -20,6 +20,7 @@ struct HomeView: View {
                 .arrives(0)
 
                 SetupCard(show: show).arrives(1)
+                LanguageCard().arrives(1)
 
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle(title: "Quick actions")
@@ -179,6 +180,8 @@ private struct LiveDetails: View {
                         .accessibilityIdentifier("cancel-action")
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .leading)))
+            } else if let until = session.until {
+                RoundClock(until: until).transition(.opacity)
             } else {
                 VoiceBars(loudness: session.loudness, isLive: session.isRunning && session.listens)
                     .frame(height: 30)
@@ -186,6 +189,38 @@ private struct LiveDetails: View {
             }
         }
         .padding(.top, 16)
+    }
+}
+
+/// The time left until the next round of a loop, or until the end of a wait.
+private struct RoundClock: View {
+    let until: Date
+    @State private var began = Date.now
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.2)) { context in
+            let left = max(0, until.timeIntervalSince(context.date))
+            let whole = max(0.5, until.timeIntervalSince(began))
+            HStack(spacing: 14) {
+                Text(left < 100 ? "\(Int(left.rounded(.up)))" : Duration.seconds(left).formatted(.time(pattern: .minuteSecond)))
+                    .font(.yq(left < 100 ? 22 : 13, .bold, relativeTo: .title2))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(countsDown: true))
+                    .frame(width: 54, height: 54)
+                    .overlay {
+                        Circle().stroke(.white.opacity(0.16), lineWidth: 4)
+                        Circle()
+                            .trim(from: 0, to: min(1, left / whole))
+                            .stroke(Theme.tint(for: .acting), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .animation(.linear(duration: 0.2), value: left)
+                Text("Say “stop” to hold it.")
+                    .font(.yq(13, .medium, relativeTo: .footnote))
+                    .foregroundStyle(.white.opacity(0.76))
+            }
+        }
+        .onChange(of: until) { began = .now }
     }
 }
 
@@ -308,6 +343,25 @@ struct CheckBox: View {
     }
 }
 
+/// Asks once which languages the user speaks. Afterwards the choice is on the Voice & AI page.
+private struct LanguageCard: View {
+    @AppStorage(SpokenLanguage.key) private var chosen = ""
+    @EnvironmentObject private var session: SessionController
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if chosen.isEmpty, session.canConfigure {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionTitle(title: "What do you speak?")
+                    LanguageChoices().paperCard(radius: 24)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
+        .animation(.smooth(duration: 0.4), value: chosen)
+    }
+}
+
 // MARK: - Quick actions
 
 private struct QuickAction: Identifiable {
@@ -319,6 +373,8 @@ private struct QuickAction: Identifiable {
 
     static let all = [
         QuickAction(symbol: "camera.fill", title: "Camera", detail: "Open it, ready\nto shoot", command: "Open Camera"),
+        QuickAction(symbol: "repeat", title: "Loop", detail: "Next video every\n10 seconds", command: "Every 10 seconds scroll to the next video"),
+        QuickAction(symbol: "square.stack.3d.up.slash.fill", title: "Close all", detail: "All apps, then\nmyself", command: "Remove all the background apps"),
         QuickAction(symbol: "timer", title: "Timer", detail: "Start ten\nminutes", command: "Set a timer for 10 minutes and start it"),
         QuickAction(symbol: "cup.and.saucer.fill", title: "Coffee", detail: "Find a place\nnear me", command: "Open Maps and search for coffee near me"),
         QuickAction(symbol: "cloud.sun.fill", title: "Weather", detail: "Tell me how\nit is today", command: "Open Weather and tell me the weather today"),

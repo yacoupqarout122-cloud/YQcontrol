@@ -219,6 +219,9 @@ public actor AgentLoop {
         begin(heard, isSpoken: true, at: now)
     }
 
+    /// Whether an utterance will be acted on. Not so for what a video says while a loop runs.
+    public func takes(_ utterance: String) -> Bool { !isLooping || LocalCommand.isAddressed(utterance) }
+
     /// Starts a turn on `heard`: a correction of the current task while it accepts one,
     /// otherwise a fresh task. `isSpoken` is false when `heard` is the transcript so far of a
     /// sentence the user is still speaking.

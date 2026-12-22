@@ -29,15 +29,13 @@ struct StardiveLiveActivity: Widget {
                         Text("YQcontrol")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.white.opacity(0.65))
-                        Text(context.state.label)
-                            .font(.headline.weight(.bold))
-                            .lineLimit(1)
-                            .contentTransition(.opacity)
+                        StateLine(state: context.state)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     SessionButton(state: context.state)
+                        .frame(height: 44)
                         .padding(.trailing, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -54,12 +52,20 @@ struct StardiveLiveActivity: Widget {
                 PhaseIcon(phase: context.state.phase)
                     .padding(.leading, 2)
             } compactTrailing: {
-                Text(context.state.countdown.map { "\(context.state.label) \($0)" } ?? context.state.label)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Tone.tint(for: context.state.phase))
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                    .frame(maxWidth: 92)
+                if let until = context.state.until {
+                    TimeLeft(until: until)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Tone.tint(for: context.state.phase))
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 42)
+                } else {
+                    Text(context.state.countdown.map { "\(context.state.label) \($0)" } ?? context.state.label)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Tone.tint(for: context.state.phase))
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                        .frame(maxWidth: 92)
+                }
             } minimal: {
                 PhaseIcon(phase: context.state.phase)
             }
@@ -108,6 +114,35 @@ private struct PhaseDisc: View {
     }
 }
 
+/// Runs down by itself, without an update from the app.
+private struct TimeLeft: View {
+    let until: Date
+
+    var body: some View {
+        Text(timerInterval: min(Date.now, until)...until, countsDown: true, showsHours: false).monospacedDigit()
+    }
+}
+
+/// What it is doing, and how long until the next round of a loop or the end of a wait.
+private struct StateLine: View {
+    let state: StardiveActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(state.label)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+            if let until = state.until {
+                TimeLeft(until: until)
+                    .foregroundStyle(Tone.tint(for: state.phase))
+                    .frame(maxWidth: 64, alignment: .leading)
+            }
+        }
+        .font(.headline.weight(.bold))
+        .foregroundStyle(.white)
+    }
+}
+
 /// Cancel while a risky action counts down; otherwise Stop, which ends the session.
 private struct SessionButton: View {
     let state: StardiveActivityAttributes.ContentState
@@ -115,22 +150,27 @@ private struct SessionButton: View {
     var body: some View {
         if let seconds = state.countdown {
             Button(intent: CancelConfirmationIntent()) {
-                Label("Cancel \(seconds)", systemImage: "xmark")
-                    .font(.caption.weight(.bold))
-                    .contentTransition(.numericText(countsDown: true))
-                    .foregroundStyle(Tone.card)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
+                HStack(spacing: 7) {
+                    CrossMark(size: 9, weight: 2.2, color: Tone.card)
+                    Text("Cancel \(seconds)").contentTransition(.numericText(countsDown: true))
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Tone.card)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
                     .background(Tone.tint(for: .confirming), in: .capsule)
             }
             .buttonStyle(.plain)
         } else {
             Button(intent: StopSessionIntent()) {
-                Label("Stop", systemImage: "stop.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
+                HStack(spacing: 7) {
+                    StopMark(size: 11)
+                    Text("Stop")
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
                     .background(.white.opacity(0.18), in: .capsule)
             }
             .buttonStyle(.plain)
@@ -157,10 +197,7 @@ private struct LockScreenCard: View {
                 }
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.white.opacity(0.65))
-                Text(state.label)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.opacity)
+                StateLine(state: state)
                 if !state.heard.isEmpty {
                     Text(state.heard)
                         .font(.subheadline)

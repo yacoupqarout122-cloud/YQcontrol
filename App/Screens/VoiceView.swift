@@ -7,6 +7,8 @@ import SwiftUI
 struct VoiceView: View {
     @EnvironmentObject private var session: SessionController
     @AppStorage(MicCapture.clearVoiceKey) private var clearVoice = true
+    @AppStorage(Speaker.key) private var speaksAnswers = true
+    @AppStorage(Patience.key) private var patience = Patience.normal
     @State private var showingActions = false
 
     private var isAutomatic: Bool { session.actionChoice == .automatic }
@@ -38,14 +40,23 @@ struct VoiceView: View {
 
                 Group {
                     brain.arrives(1)
-                    ears.arrives(2)
-                    SettingGroup(title: "Microphone", note: "Turn it off if YQcontrol hears you worse with it.") {
+                    SettingGroup(title: "Language") { LanguageChoices() }.arrives(2)
+                    SettingGroup(title: "When you pause", note: "How long it waits in silence before it takes your sentence as finished. “Stop” always counts at once.") {
+                        Segments(options: Patience.allCases, title: \.title, chosen: $patience)
+                    }
+                    .arrives(2)
+                    ears.arrives(3)
+                    SettingGroup(title: "Sound", note: "Turn Clear voice off if YQcontrol hears you worse with it.") {
                         SettingRow(symbol: "person.wave.2.fill", title: "Clear voice", detail: "Removes noise and the phone’s own sound") {
                             Toggle("Clear voice", isOn: $clearVoice).labelsHidden().tint(Theme.toggle)
                                 .accessibilityIdentifier("clear-voice")
                         }
+                        RowDivider()
+                        SettingRow(symbol: "speaker.wave.2.fill", title: "Speak answers", detail: "Reads out its questions and answers") {
+                            Toggle("Speak answers", isOn: $speaksAnswers).labelsHidden().tint(Theme.toggle)
+                        }
                     }
-                    .arrives(3)
+                    .arrives(4)
                 }
                 .disabled(!session.canConfigure)
                 .opacity(session.canConfigure ? 1 : 0.55)
@@ -118,9 +129,9 @@ struct VoiceView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle(title: "Ears")
             VStack(spacing: 0) {
-                choice(.automatic, "wand.and.stars", "Soniox if you have its key, otherwise Apple")
+                choice(.automatic, "wand.and.stars", "Soniox with its key. Otherwise OpenRouter for two languages, Apple for one")
                 RowDivider()
-                choice(.apple, "iphone", "Free. On this iPhone when it can")
+                choice(.apple, "iphone", "Free. On this iPhone when it can. One language")
                 RowDivider()
                 choice(.soniox, "bolt.horizontal.fill", "Live words. Needs a Soniox key")
             }
@@ -147,23 +158,41 @@ struct VoiceView: View {
             withAnimation(.smooth(duration: 0.3)) { session.voiceChoice = choice }
         } label: {
             SettingRow(symbol: symbol, title: choice.title, detail: detail) {
-                ZStack {
-                    Circle().strokeBorder(isChosen ? .clear : Theme.faint, lineWidth: 2)
-                    if isChosen {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .heavy))
-                            .foregroundStyle(Theme.onSolid)
-                            .frame(width: 26, height: 26)
-                            .background(Theme.solid, in: .circle)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .frame(width: 26, height: 26)
+                ChoiceMark(isChosen: isChosen)
             }
         }
         .buttonStyle(PressStyle(scale: 0.98))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
         .accessibilityIdentifier("voice-\(choice.rawValue)")
         .sensoryFeedback(.selection, trigger: isChosen)
+    }
+}
+
+/// The languages to speak, with what each choice means.
+struct LanguageChoices: View {
+    @AppStorage(SpokenLanguage.key) private var chosen = ""
+
+    private let rows: [(language: SpokenLanguage, symbol: String, detail: String)] = [
+        (.both, "globe", "Mixed too. Your voice goes to OpenRouter, which costs a little credit"),
+        (.english, "character.bubble.fill", "Free, by Apple. On this iPhone when it can"),
+        (.arabic, "character.bubble.fill.ar", "Free, by Apple. On this iPhone when it can"),
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.language) { index, row in
+                if index > 0 { RowDivider() }
+                let isChosen = chosen == row.language.rawValue
+                Button {
+                    withAnimation(.smooth(duration: 0.3)) { chosen = row.language.rawValue }
+                } label: {
+                    SettingRow(symbol: row.symbol, title: row.language.title, detail: row.detail) { ChoiceMark(isChosen: isChosen) }
+                }
+                .buttonStyle(PressStyle(scale: 0.98))
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityIdentifier("language-\(row.language.rawValue)")
+            }
+        }
+        .sensoryFeedback(.selection, trigger: chosen)
     }
 }

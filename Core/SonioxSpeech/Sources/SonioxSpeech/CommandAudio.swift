@@ -1,4 +1,4 @@
-// Modified for YQcontrol (2026): hears quieter speech and waits longer between words.
+// Modified for YQcontrol (2026): hears quieter speech, waits for the end of the sentence, and copes with noise.
 
 import Foundation
 
@@ -11,13 +11,26 @@ struct CommandAudio {
     private var voicedFrames = 0
     private var quietFrames = 0
     private var noiseFloor = 60.0
-    /// 0.8 seconds: long enough to think between words without the command being cut in two.
-    private static let endingQuiet = 40
+    /// Frames of quiet that end a command: long enough to think between words without the command
+    /// being cut in two.
+    private let endingQuiet: Int
+    /// Set while a video plays that the microphone may hear: clips then end sooner, and a long one is
+    /// cut and used, because a "stop" may be in it.
+    var isOverVideo = false
+    private static let quietOverVideo = 35
+    private static let longestOverVideo = 8 * 32_000
+    /// A minute without any pause is noise, not a command.
+    private static let longest = 60 * 32_000
+
+    /// `silence`: seconds of quiet that end a command.
+    init(silence: Double = 1.4) {
+        endingQuiet = max(10, Int((silence * 50).rounded()))
+    }
 
     /// Whether a command is being spoken right now. A click or a cough is shorter than this.
     var isSpeaking: Bool { voicedFrames >= 5 }
 
-    mutating func append(_ chunk: Data) throws -> [Data] {
+    mutating func append(_ chunk: Data) -> [Data] {
         var clips: [Data] = []
         pending.append(chunk)
         while pending.count >= Self.frameSize {
@@ -41,17 +54,27 @@ struct CommandAudio {
                 samples = samples.suffix(Self.frameSize * 10)
             } else {
                 quietFrames += 1
-                if quietFrames == Self.endingQuiet {
+                if quietFrames >= (isOverVideo ? min(Self.quietOverVideo, endingQuiet) : endingQuiet) {
                     if voicedFrames >= 5 { clips.append(wav()) }
-                    samples = Data()
-                    voicedFrames = 0
-                    quietFrames = 0
+                    startOver()
                 }
             }
-            // Never execute an arbitrary fragment of a long or noisy recording.
-            if samples.count > 30 * 32_000 { throw OpenRouterSpeechRecognizer.Failure.tooLong }
+            if isOverVideo, samples.count > Self.longestOverVideo {
+                clips.append(wav())
+                startOver()
+            } else if samples.count > Self.longest {
+                // From now on this is what quiet sounds like here.
+                noiseFloor = energy
+                startOver()
+            }
         }
         return clips
+    }
+
+    private mutating func startOver() {
+        samples = Data()
+        voicedFrames = 0
+        quietFrames = 0
     }
 
     private func wav() -> Data {

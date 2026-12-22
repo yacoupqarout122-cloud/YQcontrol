@@ -147,10 +147,14 @@ struct TalkButton: View {
                 Circle().fill(Theme.card)
                 Circle().strokeBorder(Theme.ring, lineWidth: 4)
                 if isBusy { Spinner().transition(.opacity) }
-                Image(systemName: isOn ? "stop.fill" : "waveform")
-                    .font(.system(size: isOn ? 20 : 25, weight: .bold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace.downUp))
+                if isOn {
+                    StopMark(size: 21).transition(.scale(scale: 0.4).combined(with: .opacity))
+                } else {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 25, weight: .bold))
+                        .foregroundStyle(.white)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
             }
             .frame(width: 68, height: 68)
             .shadow(color: .black.opacity(0.22), radius: 14, y: 8)
@@ -198,18 +202,17 @@ private struct ProblemBanner: View {
     var body: some View {
         ZStack {
             if !session.problem.isEmpty {
-                HStack(alignment: .top, spacing: 12) {
-                    IconDisc(symbol: "exclamationmark", size: 34, fill: Theme.tint(for: .error))
+                HStack(alignment: .center, spacing: 12) {
+                    IconDisc(symbol: "exclamationmark", size: 36, fill: Theme.tint(for: .error))
                     Text(session.problem)
                         .font(.yq(13, .medium, relativeTo: .footnote))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 7)
                     Button { session.dismissProblem() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.8))
+                        CrossMark(size: 11)
                             .frame(width: 36, height: 36)
+                            .background(.white.opacity(0.16), in: .circle)
+                            .frame(width: 44, height: 44)
                             .contentShape(.rect)
                     }
                     .buttonStyle(PressStyle())

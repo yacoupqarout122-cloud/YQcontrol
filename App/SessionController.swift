@@ -1,4 +1,5 @@
-// Modified for YQcontrol (2026): starts from a shortcut, and pauses a task while you speak.
+// Modified for YQcontrol (2026): starts from a shortcut, pauses a task while you speak, speaks its
+// questions and answers, hears Arabic, and closes everything on request.
 
 import ActionModels
 import AgentLoop
@@ -54,6 +55,8 @@ final class SessionController: ObservableObject {
     @Published private(set) var problem = ""
     /// Seconds left before a risky action; nil when none is about to happen.
     @Published private(set) var countdown: Int?
+    /// When a wait or the pause between two rounds of a loop ends.
+    @Published private(set) var until: Date?
     let loudness = Loudness()
     let history = History()
 
@@ -89,6 +92,9 @@ final class SessionController: ObservableObject {
     private var opensMicBehindOthers = false
     private var lastTask: TaskMetrics?
     private var log = SessionLog()
+    private let speaker = Speaker()
+    /// Whether something was done since the last "Listening".
+    private var hasWorked = false
 
     private init() {
         NotificationCenter.default.addObserver(forName: .stardiveStopRequested, object: nil, queue: .main) { [weak self] _ in
@@ -146,7 +152,12 @@ final class SessionController: ObservableObject {
             keepWarm()
             var config = AgentLoopConfig()
             if skipActionCountdowns { config.confirmationSeconds = 0 }
+            // Heard to the end first: half a sentence often means something else.
+            config.startsWhileSpeaking = false
             config.pausesForSpeech = true
+            config.pauseTimeout = 8
+            config.maxActions = 60
+            config.maxModelCalls = 30
             let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config)
             self.loop = loop
             modelName = model.name
@@ -285,7 +296,19 @@ final class SessionController: ObservableObject {
         problem = "iCTRL is still on. Hold both volume buttons to turn it off."
     }
 
-    func stop() async {
+    /// Closes every app on the phone with iCTRL, this one and iCTRL itself last. It has to be last,
+    /// because it is what does the closing. An iCTRL too old for it only ends the session.
+    private func closeEverything() async {
+        guard isRunning, !isStopping, let phone else { return }
+        history.settled()
+        let closes = (try? await phone.clearApps()) ?? false
+        log.add("closing every app: \(closes)")
+        await stop(leavingHelper: closes)
+        if !closes { problem = "This iCTRL can’t close apps yet. Install the new one with the installer on the PC." }
+    }
+
+    /// `leavingHelper`: iCTRL is closing everything and then ends by itself.
+    func stop(leavingHelper: Bool = false) async {
         if let startup {
             startup.cancel()
             await recognizer?.stop()
@@ -300,7 +323,7 @@ final class SessionController: ObservableObject {
         }
         isRunning = false
         var helperIsOff = true
-        if turnsOffHelper, let phone {
+        if turnsOffHelper, !leavingHelper, let phone {
             // Before the microphone stops: without it, iOS would suspend the app halfway.
             inputMonitor?.stop()
             inputMonitor = nil
@@ -313,7 +336,7 @@ final class SessionController: ObservableObject {
         label = "Idle"
         await island.end()
         if !helperIsOff { reportHelperStillOn() }
-        await refreshHelper()
+        if !leavingHelper { await refreshHelper() }
     }
 
     private func teardown() async {
@@ -330,6 +353,8 @@ final class SessionController: ObservableObject {
         phone = nil
         model = nil
         countdown = nil
+        until = nil
+        speaker.stop()
         history.stopped()
         await previous?.stop()
         await recognizer?.stop()
@@ -431,13 +456,23 @@ final class SessionController: ObservableObject {
     }
 
     private func prepareSpeech() throws {
+        let language = SpokenLanguage.current, patience = Patience.current.factor
+        func openRouter(_ model: OpenRouterSpeechRecognizer.Model, key: String) {
+            // A model told one language hears it better; for both, it tells them apart by itself.
+            recognizer = OpenRouterSpeechRecognizer(apiKey: key, model: model, silence: 1.4 * patience,
+                                                    language: language == .both ? nil : language.codes.first)
+            speechName = model.rawValue
+        }
         switch voiceChoice {
         case .automatic, .soniox:
             if let key = SecretStore.get(.soniox) {
-                recognizer = SonioxSpeechRecognizer(apiKey: key)
+                recognizer = SonioxSpeechRecognizer(apiKey: key, languageHints: language.codes, endpoint: .patient(patience))
                 speechName = "soniox"
             } else if voiceChoice == .soniox {
                 throw Failure.missingKey("Soniox")
+            } else if language == .both, let key = SecretStore.get(.openrouter) {
+                // Apple's recognizer hears one language at a time.
+                openRouter(.transcribeMini, key: key)
             } else {
                 speechName = "apple"
             }
@@ -445,8 +480,7 @@ final class SessionController: ObservableObject {
             speechName = "apple"
         case .openRouter(let model):
             guard let key = SecretStore.get(.openrouter) else { throw Failure.missingKey("OpenRouter") }
-            recognizer = OpenRouterSpeechRecognizer(apiKey: key, model: model)
-            speechName = model.rawValue
+            openRouter(model, key: key)
         }
     }
 
@@ -524,7 +558,7 @@ final class SessionController: ObservableObject {
             }
             try await SpeechPipeline.requestPermissions()
             try Task.checkCancellation()
-            let appleSpeech = SpeechPipeline()
+            let appleSpeech = SpeechPipeline(locale: SpokenLanguage.current.appleLocale)
             self.appleSpeech = appleSpeech
             appleSpeech.onPartial = { [weak self, weak appleSpeech] text in
                 Task { @MainActor in
@@ -538,7 +572,8 @@ final class SessionController: ObservableObject {
                     await self?.receive(.utterance(text), from: loop)
                 }
             }
-            try await openMic(.native(appleSpeech.append))
+            let gate = speaker.gate
+            try await openMic(.native { buffer in if gate.isOpen { appleSpeech.append(buffer) } })
             try appleSpeech.start()
             return
         }
@@ -550,7 +585,8 @@ final class SessionController: ObservableObject {
                 await self?.receive(event, from: loop)
             }
         }
-        try await openMic(.pcm16 { audio in recognizer.append(pcm16: audio) })
+        let gate = speaker.gate
+        try await openMic(.pcm16 { audio in if gate.isOpen { recognizer.append(pcm16: audio) } })
     }
 
     private func follow(_ loop: AgentLoop) {
@@ -558,6 +594,13 @@ final class SessionController: ObservableObject {
             for await status in loop.statuses {
                 guard !Task.isCancelled else { break }
                 self?.apply(status)
+            }
+        })
+        work.append(Task { [weak self] in
+            for await _ in loop.requests {
+                guard !Task.isCancelled else { break }
+                // Ending the session cancels this task, so what it asked for runs in one of its own.
+                Task { await self?.closeEverything() }
             }
         })
         work.append(Task { [weak self] in
@@ -588,9 +631,14 @@ final class SessionController: ObservableObject {
         switch event {
         case .partial(let text):
             keepWarm()
-            if phase == .listening, label != "Paused" { show(.listening, "Listening", heard: text) }
+            if phase == .listening, label != "Paused" { show(.listening, label == "Question" ? label : "Listening", heard: text) }
             await loop.handle(partial: text)
         case .utterance(let text):
+            // What a video says while a loop runs is no command.
+            guard await loop.takes(text) else {
+                await loop.handle(utterance: text)
+                return
+            }
             utterances.append(text)
             if !SpokenCommand.isRemark(text) { history.began(text, typed: false) }
             log.add("heard: \(text)")
@@ -608,7 +656,7 @@ final class SessionController: ObservableObject {
         utterances.append(text)
         if !SpokenCommand.isRemark(text) { history.began(text, typed: true) }
         log.add("typed: \(text)")
-        await loop.handle(utterance: text)
+        await loop.handle(utterance: text, isTyped: true)
     }
 
     /// Sends an unfinished transcript through the loop as if the user were still speaking. For tests.
@@ -645,17 +693,33 @@ final class SessionController: ObservableObject {
         guard inputMonitor?.paused != true, !isStopping else { return }
         let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
         if status.label == "Stopped" || status.label == "Cancelled" { history.stopped() }
+        if status.phase != .listening { hasWorked = true }
+        if hasWorked, status.label == "Listening" {
+            hasWorked = false
+            history.settled()
+        }
+        if status.isForUser { speaker.say(status.detail) }
+        followVideos(status)
         let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
         let label = !listens && status.label == "Listening" ? "Ready" : status.label
-        show(phase, label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) })
+        show(phase, label, heard: detail, countdown: status.countdown.map { Int($0.rounded(.up)) }, until: status.until)
     }
 
-    private func show(_ phase: Phase, _ label: String, heard: String, countdown: Int? = nil) {
+    /// While a loop goes through videos, the recognizer that works in clips cuts them shorter.
+    private func followVideos(_ status: AgentStatus) {
+        guard let recognizer = recognizer as? OpenRouterSpeechRecognizer else { return }
+        let loops = status.label == "Looping"
+        guard loops || status.phase != .acting else { return }
+        Task { await recognizer.setOverVideo(loops) }
+    }
+
+    private func show(_ phase: Phase, _ label: String, heard: String, countdown: Int? = nil, until: Date? = nil) {
         self.phase = phase
         self.label = label
         self.heard = heard
         self.countdown = countdown
-        island.set(.init(phase: phase, label: label, heard: heard, countdown: countdown))
+        self.until = until
+        island.set(.init(phase: phase, label: label, heard: heard, countdown: countdown, until: until))
     }
 
     func dismissProblem() { problem = "" }
@@ -715,7 +779,7 @@ final class SessionController: ObservableObject {
 
     #if DEBUG
     /// Fills the screens with examples, for pictures of the design in the simulator.
-    func showExamples(running: Bool) {
+    func showExamples(running: Bool, looping: Bool = false) {
         let now = Date.now
         func entry(_ text: String, _ minutes: Double, _ state: History.Entry.State, actions: Int = 0, seconds: Double = 0, note: String = "") -> History.Entry {
             History.Entry(text: text, at: now.addingTimeInterval(-minutes * 60), state: state, actions: actions, seconds: seconds, note: note)
@@ -729,13 +793,18 @@ final class SessionController: ObservableObject {
             entry("Open my last photo", 55, .failed, note: "Couldn't find that button on the screen."),
         ])
         helperIsRunning = true
+        problem = UserDefaults.standard.string(forKey: "problem") ?? ""
         guard running else { return }
         isRunning = true
-        show(.acting, "Tapping", heard: "Open Maps and find coffee near me")
+        if looping {
+            show(.acting, "Looping", heard: "Scroll to the next video \u{00B7} 12 done", until: now.addingTimeInterval(3600))
+        } else {
+            show(.acting, "Tapping", heard: "Open Maps and find coffee near me")
+        }
         loudness.level = 0.55
         Task {
             try? await Task.sleep(for: .seconds(1))
-            await island.start(.init(phase: .acting, label: "Tapping", heard: heard))
+            await island.start(.init(phase: .acting, label: label, heard: heard, until: until))
         }
     }
     #endif

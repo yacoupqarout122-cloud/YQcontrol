@@ -1,4 +1,5 @@
-// Modified for YQcontrol (2026): waits longer between words and expects app names.
+// Modified for YQcontrol (2026): hears sentences to the end, also when Apple's recognizer starts over in
+// the middle, expects app names, and knows Arabic.
 
 import ActionModels
 import AgentLoop
@@ -9,7 +10,8 @@ import Speech
 ///
 /// Recognition is restarted after each utterance:
 /// an utterance ends when the transcript has not changed for `endpointSilence` seconds,
-/// fewer for a command that is clearly complete.
+/// fewer for a command that is clearly complete. When the recognizer itself ends or starts over
+/// before that, what it had heard is kept (see `RunningTranscript`) and the utterance goes on.
 final class SpeechPipeline {
     enum Failure: Error, CustomStringConvertible {
         case microphoneDenied, speechDenied, recognizerUnavailable
@@ -30,31 +32,44 @@ final class SpeechPipeline {
 
     /// Seconds without a transcript change that end the utterance `transcript`.
     var endpointSilence: (_ transcript: String) -> TimeInterval = { transcript in
-        SpokenCommand.silence(after: transcript, isComplete: { InstantActionModel.app(named: $0) != nil })
+        SpokenCommand.silence(after: transcript, patience: Patience.current.factor, isComplete: { InstantActionModel.app(named: $0) != nil })
     }
 
     /// Words this app hears often, which the recognizer would otherwise take for others.
     private static let expected = [
         "YQcontrol", "WhatsApp", "TikTok", "Snapchat", "Instagram", "YouTube", "Telegram", "Safari", "Settings",
         "open", "go home", "go back", "scroll down", "scroll up", "swipe left", "swipe right", "tap", "search for",
-        "type", "send", "stop", "cancel", "never mind", "keep going",
+        "type", "send", "stop", "cancel", "never mind", "keep going", "every ten seconds", "return to the loop", "volume up",
+        "close all apps",
+    ]
+    private static let expectedInArabic = [
+        "واتساب", "تيك توك", "سناب شات", "انستغرام", "يوتيوب", "تلغرام", "الإعدادات", "الكاميرا", "افتح", "انزل", "اطلع فوق",
+        "ارجع", "اضغط", "ابحث عن", "اكتب", "ارسل", "وقف", "كمل", "كل عشر ثواني", "ارجع للوب", "ارفع الصوت", "وطي الصوت", "سكر كل التطبيقات",
     ]
 
     /// Whether iOS has yet to ask the user about speech recognition, which it does only in the app.
     static var isUndecided: Bool { SFSpeechRecognizer.authorizationStatus() == .notDetermined }
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let locale: Locale
+    private let recognizer: SFSpeechRecognizer?
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
 
     // Main queue only.
     private var task: SFSpeechRecognitionTask?
-    private var current = ""
+    private var transcript = RunningTranscript()
+    private var changedAt = Date.distantPast
+    private var current: String { transcript.text }
     private var endpoint: DispatchWorkItem?
     private var running = false
     private(set) var onDevice = false
     private(set) var restarts = 0
     private(set) var lastError = ""
+
+    init(locale: Locale = Locale(identifier: "en-US")) {
+        self.locale = locale
+        recognizer = SFSpeechRecognizer(locale: locale)
+    }
 
     static func requestPermissions() async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw Failure.microphoneDenied }
@@ -78,7 +93,7 @@ final class SpeechPipeline {
         endpoint?.cancel()
         endpoint = nil
         endRecognition()
-        current = ""
+        transcript = RunningTranscript()
     }
 
     // MARK: - Audio thread
@@ -94,7 +109,7 @@ final class SpeechPipeline {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
-        request.contextualStrings = Self.expected
+        request.contextualStrings = locale.language.languageCode?.identifier == "ar" ? Self.expectedInArabic + Self.expected : Self.expected
         onDevice = recognizer.supportsOnDeviceRecognition
         request.requiresOnDeviceRecognition = onDevice
 
@@ -126,21 +141,33 @@ final class SpeechPipeline {
         guard running, isCurrent else { return }
 
         if let result {
-            let text = result.bestTranscription.formattedString
-            if text != current {
-                current = text
-                onPartial?(text)
+            let before = current
+            transcript.hear(result.bestTranscription.formattedString, after: Date.now.timeIntervalSince(changedAt))
+            if current != before {
+                changedAt = .now
+                onPartial?(current)
                 scheduleEndpoint()
             }
             if result.isFinal {
-                finishUtterance()
+                goOnListening()
                 return
             }
         }
         if let error {
             // Long silences end a task with an error; start a fresh one.
             lastError = (error as NSError).localizedDescription
-            finishUtterance(restartAfter: 0.3)
+            goOnListening(after: 0.3)
+        }
+    }
+
+    /// Replaces a recognizer that has ended. The utterance in progress goes on: only silence ends it.
+    private func goOnListening(after delay: TimeInterval = 0) {
+        transcript.recognizerEnded()
+        endRecognition()
+        restarts += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.running, self.task == nil else { return }
+            self.beginRecognition()
         }
     }
 
@@ -151,19 +178,12 @@ final class SpeechPipeline {
         DispatchQueue.main.asyncAfter(deadline: .now() + endpointSilence(current), execute: item)
     }
 
-    private func finishUtterance(restartAfter delay: TimeInterval = 0) {
+    private func finishUtterance() {
         endpoint?.cancel()
         endpoint = nil
         let text = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        current = ""
-        endRecognition()
-        if !text.isEmpty {
-            onUtterance?(text)
-        }
-        restarts += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.running, self.task == nil else { return }
-            self.beginRecognition()
-        }
+        if !text.isEmpty { onUtterance?(text) }
+        goOnListening()
+        transcript = RunningTranscript()
     }
 }

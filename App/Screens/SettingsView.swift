@@ -116,25 +116,8 @@ struct SettingsView: View {
 
     private var look: some View {
         SettingGroup(title: "Look") {
-            HStack(spacing: 8) {
-                ForEach(Appearance.allCases, id: \.self) { option in
-                    let isChosen = appearance == option
-                    Button {
-                        withAnimation(.smooth(duration: 0.35)) { appearance = option }
-                    } label: {
-                        Text(option.title)
-                            .font(.yq(13, .semibold, relativeTo: .footnote))
-                            .foregroundStyle(isChosen ? Theme.onSolid : Theme.quiet)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(isChosen ? Theme.solid : Theme.mist, in: .rect(cornerRadius: 14, style: .continuous))
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityAddTraits(isChosen ? .isSelected : [])
-                }
-            }
-            .padding(12)
+            Segments(options: Appearance.allCases, title: \.title, chosen: $appearance)
         }
-        .sensoryFeedback(.selection, trigger: appearance)
     }
 
     private var activity: some View {

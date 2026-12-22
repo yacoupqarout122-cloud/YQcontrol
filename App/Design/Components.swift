@@ -123,6 +123,54 @@ struct SectionTitle: View {
     }
 }
 
+/// A few choices side by side.
+struct Segments<Value: Hashable>: View {
+    let options: [Value]
+    let title: (Value) -> String
+    @Binding var chosen: Value
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(options, id: \.self) { option in
+                let isChosen = chosen == option
+                Button {
+                    withAnimation(.smooth(duration: 0.35)) { chosen = option }
+                } label: {
+                    Text(title(option))
+                        .font(.yq(13, .semibold, relativeTo: .footnote))
+                        .foregroundStyle(isChosen ? Theme.onSolid : Theme.quiet)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(isChosen ? Theme.solid : Theme.mist, in: .rect(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
+        .padding(12)
+        .sensoryFeedback(.selection, trigger: chosen)
+    }
+}
+
+/// The round mark of a row that can be chosen.
+struct ChoiceMark: View {
+    let isChosen: Bool
+
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(isChosen ? .clear : Theme.faint, lineWidth: 2)
+            if isChosen {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Theme.onSolid)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.solid, in: .circle)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .frame(width: 26, height: 26)
+    }
+}
+
 /// One line of a settings card: icon, words, and something on the right.
 struct SettingRow<Trailing: View>: View {
     let symbol: String

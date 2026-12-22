@@ -1,4 +1,5 @@
-// Modified for YQcontrol (2026): says when speech begins and waits longer between words.
+// Modified for YQcontrol (2026): says when speech begins, waits for the end of the sentence, knows the
+// language, and survives a lost connection.
 
 import Foundation
 import StardiveProtocol
@@ -16,12 +17,11 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     }
 
     enum Failure: LocalizedError {
-        case cannotStart, tooLong, overrun, rejected(Int), invalidReply, disconnected
+        case cannotStart, overrun, rejected(Int), invalidReply, disconnected
 
         var errorDescription: String? {
             switch self {
             case .cannotStart: "Start a new speech session with 16 kHz audio."
-            case .tooLong: "No pause detected for 30 seconds. Try a shorter command in a quieter place."
             case .overrun: "Transcription fell behind. Start a new session."
             case .rejected(403): "OpenRouter denied access. Live speech requires Realtime access. Try a non-live model."
             case .rejected(let code): "OpenRouter transcription failed (HTTP \(code)). Check your key, credits and model access."
@@ -42,18 +42,26 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
     private let model: Model
     private let makeSocket: @Sendable (URLRequest) -> any SonioxSocket
     private let session: URLSession
+    private let silence: Double
+    private let language: String?
+    /// Whether a video is probably playing; see `CommandAudio.isOverVideo`.
+    private var isOverVideo = false
     private var socket: (any SonioxSocket)?
     private var workers: [Task<Void, Never>] = []
     private var started = false
     private var stopped = false
 
-    public init(apiKey: String, model: Model) {
-        self.init(apiKey: apiKey, model: model, session: URLSession(configuration: .ephemeral),
+    /// `silence`: seconds of quiet that end a sentence. `language`: "en" or "ar" when only one is
+    /// spoken; nil has the model tell which it is, which live models always do.
+    public init(apiKey: String, model: Model, silence: Double = 1.4, language: String? = nil) {
+        self.init(apiKey: apiKey, model: model, silence: silence, language: language, session: URLSession(configuration: .ephemeral),
                   makeSocket: { URLSessionSonioxSocket(request: $0) })
     }
 
-    init(apiKey: String, model: Model, session: URLSession,
+    init(apiKey: String, model: Model, silence: Double = 1.4, language: String? = nil, session: URLSession,
          makeSocket: @escaping @Sendable (URLRequest) -> any SonioxSocket) {
+        self.silence = silence
+        self.language = language
         self.apiKey = apiKey
         self.model = model
         self.session = session
@@ -90,15 +98,16 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
                 } catch { await self?.fail(error) }
             })
         } else {
-            workers.append(Task { [weak self, audio] in
-                var recording = CommandAudio()
+            workers.append(Task { [weak self, audio, silence] in
+                var recording = CommandAudio(silence: silence)
                 var sinceNotice = 0
                 do {
                     for await data in audio {
                         try Task.checkCancellation()
-                        for clip in try recording.append(data) {
+                        recording.isOverVideo = await self?.isOverVideo ?? false
+                        for clip in recording.append(data) {
                             sinceNotice = 0
-                            try await self?.transcribe(clip)
+                            try await self?.transcribeOrRetry(clip)
                         }
                         // The words come only after the pause, so say every half second that
                         // someone is speaking. A running task waits for them.
@@ -119,6 +128,9 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             Task { await fail(Failure.overrun) }
         }
     }
+
+    /// Say so while a loop plays video after video, whose sound the microphone may hear.
+    public func setOverVideo(_ isOverVideo: Bool) { self.isOverVideo = isOverVideo }
 
     public func stop() {
         guard !stopped else { return }
@@ -143,7 +155,7 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
             .init(name: "model", value: model.rawValue),
             .init(name: "audio_format", value: "pcm_16000"),
             .init(name: "commit_strategy", value: "vad"),
-            .init(name: "vad_silence_threshold_secs", value: "0.8"),
+            .init(name: "vad_silence_threshold_secs", value: String(min(max(silence, 0.5), 3))),
         ]
         var request = URLRequest(url: url.url!, timeoutInterval: 10)
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -185,14 +197,25 @@ public actor OpenRouterSpeechRecognizer: SpeechRecognizing {
         if !stopped { output.yield(.partial(Self.speechWithoutWords)) }
     }
 
+    /// A lost connection costs one sentence at most, not the session.
+    private func transcribeOrRetry(_ wav: Data) async throws {
+        do {
+            try await transcribe(wav)
+        } catch is URLError {
+            try Task.checkCancellation()
+            try await Task.sleep(nanoseconds: 400_000_000)
+            do { try await transcribe(wav) } catch is URLError { try Task.checkCancellation() }
+        }
+    }
+
     private func transcribe(_ wav: Data) async throws {
         var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/audio/transcriptions")!, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": model.rawValue, "input_audio": ["format": "wav", "data": wav.base64EncodedString()]
-        ])
+        var body: [String: Any] = ["model": model.rawValue, "input_audio": ["format": "wav", "data": wav.base64EncodedString()]]
+        if let language { body["language"] = language }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidReply }

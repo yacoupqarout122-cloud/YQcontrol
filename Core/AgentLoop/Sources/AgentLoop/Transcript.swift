@@ -60,6 +60,9 @@ public struct RunningTranscript: Sendable {
         latest = report
     }
 
+    /// The recognizer was replaced: its next report begins with nothing heard so far.
+    public mutating func recognizerEnded() { startOver() }
+
     private mutating func startOver() {
         kept = text
         latest = ""
