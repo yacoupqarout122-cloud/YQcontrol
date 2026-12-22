@@ -1,4 +1,5 @@
 // Modified by the Stardive project (2026) from OpenMinis/iCTRL: adds the `tap_points` method.
+// Modified for YQcontrol (2026): adds `press_button` and `clear_apps`.
 // Every change to this file is described in vendor/VENDORED.md.
 
 import CryptoKit
@@ -1143,7 +1144,7 @@ class JSONRPCServer {
     /// band keyframe on the video stream so the browser reflects the change
     /// with sub-500 ms delay instead of waiting for the next capture tick.
     private static let uiMutatingMethods: Set<String> = [
-        "tap", "tap_points", "double_tap", "long_press", "swipe", "drag_up", "drag_down",
+        "tap", "tap_points", "press_button", "clear_apps", "double_tap", "long_press", "swipe", "drag_up", "drag_down",
         "drag_move", "scroll", "scroll_to_element", "tap_element", "find_and_tap", "page", "collect",
         "type", "clear_text", "home", "lock", "unlock",
         "launch_app", "activate_app", "terminate_app", "open_url",

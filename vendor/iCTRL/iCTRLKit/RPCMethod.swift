@@ -1,4 +1,5 @@
 // Modified by the Stardive project (2026) from OpenMinis/iCTRL: adds `tap_points` and `type.check_existing`.
+// Modified for YQcontrol (2026): adds `press_button` and `clear_apps`.
 // Every change to this file is described in vendor/VENDORED.md.
 
 import Foundation
@@ -116,6 +117,21 @@ struct RPCMethodRegistry {
                 RPCParamDef(name: "gap", type: "number", required: false, description: "Seconds between taps (default 0.1, 0.05 to 1)"),
             ],
             returns: "{message, count}"
+        ),
+        RPCMethodDef(
+            name: "press_button",
+            description: "YQcontrol addition. Press a volume button. There is no power button here on purpose.",
+            params: [
+                RPCParamDef(name: "button", type: "string", required: true, description: "volume_up or volume_down"),
+                RPCParamDef(name: "count", type: "number", required: false, description: "How many presses, one volume step each (default 1, up to 16)"),
+            ],
+            returns: "{message, count}"
+        ),
+        RPCMethodDef(
+            name: "clear_apps",
+            description: "YQcontrol addition. Swipe every app out of the app switcher, the calling app and this runner last. Replies first; the runner has ended when it is done.",
+            params: [],
+            returns: "{message}"
         ),
         RPCMethodDef(
             name: "double_tap",

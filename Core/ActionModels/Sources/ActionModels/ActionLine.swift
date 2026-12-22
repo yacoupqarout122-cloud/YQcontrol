@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): more actions.
+
 import Foundation
 import StardiveProtocol
 
@@ -31,7 +33,20 @@ public enum ActionLine {
         case "type": return quoted(argument).map { .type(text: $0) }
         case "enter": return isNote(argument) ? .enter : nil
         case "home": return isNote(argument) ? .home : nil
-        case "swipe": return swipe(argument)
+        case "swipe": return direction(argument).map { .swipe($0) }
+        case "flick": return direction(argument).map { .flick($0) }
+        case "double_tap", "double-tap", "doubletap": return element(argument).map { .doubleTap(element: $0) }
+        case "hold", "long_press", "long-press", "longpress": return element(argument).map { .hold(element: $0) }
+        case "drag": return drag(argument)
+        case "back": return isNote(argument) ? .back : nil
+        case "clear", "clear_text": return isNote(argument) ? .clearText : nil
+        case "volume": return volume(argument)
+        case "show": return panel(argument)
+        case "link", "open_url", "open_link": return textArgument(argument).flatMap { $0.contains(":") ? .link(url: $0) : nil }
+        case "ask": return textArgument(argument).flatMap { $0.isEmpty ? nil : .ask(question: $0) }
+        case "every": return every(argument)
+        case "close_apps", "close_all_apps": return isNote(argument) ? .closeApps : nil
+        case "turn_off": return isNote(argument) ? .turnOff : nil
         case "open": return textArgument(argument).flatMap { $0.isEmpty ? nil : .open(app: $0) }
         case "wait": return wait(argument)
         case "confirm": return textArgument(argument).map { .confirm(what: $0) }
@@ -49,6 +64,19 @@ public enum ActionLine {
         case .type(let text): "type \(quote(text))"
         case .enter: "enter"
         case .swipe(let direction): "swipe \(direction.rawValue)"
+        case .flick(let direction): "flick \(direction.rawValue)"
+        case .doubleTap(let element): "double_tap \(element)"
+        case .hold(let element): "hold \(element)"
+        case .drag(let fromX, let fromY, let toX, let toY): "drag \(number(fromX)) \(number(fromY)) \(number(toX)) \(number(toY))"
+        case .back: "back"
+        case .clearText: "clear"
+        case .volume(let change, let steps): "volume \(change.rawValue) \(steps)"
+        case .show(let panel): "show \(panel.rawValue)"
+        case .link(let url): "link \(quote(url))"
+        case .ask(let question): "ask \(quote(question))"
+        case .repeatEvery(let seconds, let task): "every \(number(seconds)) \(quote(task))"
+        case .closeApps: "close_apps"
+        case .turnOff: "turn_off"
         case .home: "home"
         case .open(let app): "open \(quote(app))"
         case .wait(let seconds): "wait \(number(seconds))"
@@ -68,9 +96,45 @@ public enum ActionLine {
 
     private static func tap(_ argument: Substring) -> Action? {
         if let point = point(argument) { return .tapPoint(x: point.x, y: point.y) }
+        return element(argument).map { .tap(element: $0) }
+    }
+
+    private static func element(_ argument: Substring) -> Int? {
         guard let match = argument.wholeMatch(of: elementPattern), isNote(match.2),
               let element = Int(match.1), element >= 1 else { return nil }
-        return .tap(element: element)
+        return element
+    }
+
+    private static let numberPattern = #/-?\d+(?:\.\d+)?/#
+
+    /// Four numbers, however they are separated: "10 20 30 40", "10,20 -> 30,40".
+    private static func drag(_ argument: Substring) -> Action? {
+        let numbers = argument.matches(of: numberPattern).compactMap { Double($0.output) }
+        guard numbers.count == 4, let first = argument.first, first.isNumber || "-[<".contains(first) else { return nil }
+        return .drag(fromX: numbers[0], fromY: numbers[1], toX: numbers[2], toY: numbers[3])
+    }
+
+    private static func volume(_ argument: Substring) -> Action? {
+        let word = argument.prefix { $0.isLetter }
+        guard let change = VolumeChange(rawValue: word.lowercased()) else { return nil }
+        let rest = argument.dropFirst(word.count).trimmingCharacters(in: .whitespaces)
+        if isNote(rest[...]) { return .volume(change, steps: 1) }
+        guard let steps = Int(rest.prefix { $0.isNumber }), steps >= 1 else { return nil }
+        return .volume(change, steps: min(steps, 16))
+    }
+
+    private static func panel(_ argument: Substring) -> Action? {
+        let name = argument.lowercased().filter { $0.isLetter }
+        return SystemPanel.allCases.first { $0.rawValue.filter(\.isLetter) == name }.map { .show($0) }
+    }
+
+    /// `every 10 "scroll to the next video"`, with or without a unit after the number.
+    private static func every(_ argument: Substring) -> Action? {
+        guard let quote = argument.firstIndex(where: isQuote), let task = quoted(argument[quote...]), !task.isEmpty else { return nil }
+        let interval = argument[..<quote].lowercased()
+        guard let count = Double(interval.prefix { $0.isNumber || $0 == "." }), count > 0 else { return nil }
+        let unit: Double = interval.contains("min") ? 60 : interval.contains("hour") ? 3600 : 1
+        return .repeatEvery(seconds: max(1, count * unit), task: task)
     }
 
     private static func point(_ argument: Substring) -> (x: Double, y: Double)? {
@@ -79,11 +143,11 @@ public enum ActionLine {
         return (x, y)
     }
 
-    private static func swipe(_ argument: Substring) -> Action? {
+    private static func direction(_ argument: Substring) -> SwipeDirection? {
         let word = argument.drop { isQuote($0) }.prefix { $0.isLetter }
         guard let direction = SwipeDirection(rawValue: word.lowercased()),
               isNote(argument.drop { isQuote($0) }.dropFirst(word.count).drop { isQuote($0) }) else { return nil }
-        return .swipe(direction)
+        return direction
     }
 
     private static func wait(_ argument: Substring) -> Action? {

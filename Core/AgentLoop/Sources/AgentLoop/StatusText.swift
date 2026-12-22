@@ -1,4 +1,4 @@
-// Modified for YQcontrol (2026): the "Paused" status.
+// Modified for YQcontrol (2026): pauses, questions, waits and loops.
 
 import Foundation
 import StardiveProtocol
@@ -40,7 +40,18 @@ extension Action {
         case .tap, .tapPoint: "Tapping"
         case .type: "Typing"
         case .enter: "Entering"
-        case .swipe: "Scrolling"
+        case .swipe, .flick: "Scrolling"
+        case .doubleTap: "Tapping"
+        case .hold: "Holding"
+        case .drag: "Dragging"
+        case .back: "Going Back"
+        case .clearText: "Clearing"
+        case .volume(let change, _): change == .up ? "Volume up" : "Volume down"
+        case .show: "Opening"
+        case .link: "Opening"
+        case .ask: "Question"
+        case .repeatEvery: "Looping"
+        case .closeApps, .turnOff: "Closing"
         case .home: "Going Home"
         case .open(let app): "Opening \(app)"
         case .wait: "Waiting"
@@ -67,6 +78,29 @@ extension AgentStatus {
     static func acting(_ action: Action, detail: String) -> AgentStatus {
         AgentStatus(phase: .acting, label: action.statusLabel, detail: detail)
     }
+
+    /// An answer to the user, fit to read out.
+    static func answering(_ text: String) -> AgentStatus {
+        AgentStatus(phase: .acting, label: "Answering", detail: text, isForUser: true)
+    }
+
+    /// The task waits for the user to answer.
+    static func asking(_ question: String) -> AgentStatus {
+        AgentStatus(phase: .listening, label: "Question", detail: question, isForUser: true)
+    }
+
+    /// A wait the user can watch run down.
+    static func waiting(until end: Date, detail: String) -> AgentStatus {
+        AgentStatus(phase: .acting, label: "Waiting", detail: detail, until: end)
+    }
+
+    /// Between two rounds of a loop.
+    static func looping(_ task: String, rounds: Int, next: Date) -> AgentStatus {
+        AgentStatus(phase: .acting, label: "Looping", detail: rounds == 0 ? task : "\(task) \u{00B7} \(rounds) done", until: next)
+    }
+
+    /// Everything is about to be closed.
+    static let closing = AgentStatus(phase: .done, label: "Turning off", detail: "Closing every app, then myself.")
 
     static func confirming(_ what: String, secondsLeft: Int) -> AgentStatus {
         AgentStatus(phase: .confirming, label: "Confirming", detail: what, countdown: Double(secondsLeft))

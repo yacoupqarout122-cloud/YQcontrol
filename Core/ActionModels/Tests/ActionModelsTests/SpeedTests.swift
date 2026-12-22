@@ -46,6 +46,23 @@ final class SpeedTests: XCTestCase {
         XCTAssertEqual(inner.calls, 0)
     }
 
+    func testOpeningAnAppInArabicAsksNoModel() async throws {
+        let model = InstantActionModel(FakeModel(.events(secondReply)))
+        for (words, app) in [("افتح الكاميرا", "Camera"), ("افتح انستغرام", "Instagram"), ("افتح تيك توك", "TikTok"), ("ممكن تطبيق الإعدادات", ""),
+                             ("افتح الإعدادات", "Settings"), ("افتح واتس اب", "WhatsApp")] {
+            let found = actions(try await collect(model, request(words)))
+            XCTAssertEqual(found.first, app.isEmpty ? .tap(element: 2) : .open(app: app), words)
+        }
+    }
+
+    func testAnAnswerIsAPartOfItsTask() async throws {
+        let model = InstantActionModel(FakeModel(.events(secondReply)))
+        var answered = request("open the story\n(You asked: Which app? The answer follows.)\nopen Instagram")
+        answered.continuesTask = true
+        let events = try await collect(model, answered)
+        XCTAssertEqual(events, secondReply, "the rest of the task is still to be done")
+    }
+
     func testEverythingElseGoesToTheModel() async throws {
         let inner = FakeModel(.events(secondReply))
         let model = InstantActionModel(inner)

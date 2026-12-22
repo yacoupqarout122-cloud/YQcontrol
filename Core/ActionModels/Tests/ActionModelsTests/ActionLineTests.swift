@@ -26,6 +26,41 @@ final class ActionLineTests: XCTestCase {
         }
     }
 
+    // YQcontrol's additions.
+    func testMoreActions() {
+        let cases: [(String, Action)] = [
+            ("flick up", .flick(.up)),
+            ("double_tap 4", .doubleTap(element: 4)),
+            ("hold 4", .hold(element: 4)),
+            ("drag 10 20 300.5 40", .drag(fromX: 10, fromY: 20, toX: 300.5, toY: 40)),
+            ("back", .back),
+            ("clear", .clearText),
+            ("volume up 4", .volume(.up, steps: 4)),
+            ("show control_center", .show(.controlCenter)),
+            ("show app_switcher", .show(.appSwitcher)),
+            (#"link "https://example.com/a?b=c""#, .link(url: "https://example.com/a?b=c")),
+            (#"ask "Which app: Instagram or WhatsApp?""#, .ask(question: "Which app: Instagram or WhatsApp?")),
+            (#"every 10 "scroll to the next video""#, .repeatEvery(seconds: 10, task: "scroll to the next video")),
+            ("close_apps", .closeApps),
+            ("turn_off", .turnOff),
+        ]
+        for (line, action) in cases {
+            XCTAssertEqual(ActionLine.parse(line), action, line)
+            XCTAssertEqual(ActionLine.parse(ActionLine.format(action)), action, "read back: \(line)")
+        }
+        let tolerated: [(String, Action)] = [
+            ("volume down", .volume(.down, steps: 1)), ("volume up 99", .volume(.up, steps: 16)),
+            (#"every 2 minutes: "refresh""#, .repeatEvery(seconds: 120, task: "refresh")), ("drag 1,2 -> 3,4", .drag(fromX: 1, fromY: 2, toX: 3, toY: 4)),
+            ("double-tap #7", .doubleTap(element: 7)), ("show Control Center", .show(.controlCenter)),
+        ]
+        for (line, action) in tolerated { XCTAssertEqual(ActionLine.parse(line), action, line) }
+        for prose in ["back to the list", "show the menu", "volume is low", "hold on", "every time", "link", "drag it left", "clear the field first"] {
+            XCTAssertNil(ActionLine.parse(prose), prose)
+        }
+        XCTAssertEqual(ModelCoordinates.normalized1000.toScreen(.drag(fromX: 500, fromY: 0, toX: 1000, toY: 500), width: 400, height: 800),
+                       .drag(fromX: 200, fromY: 0, toX: 400, toY: 400))
+    }
+
     func testBulletsNumberingAndMarkdown() {
         let cases: [(String, Action)] = [
             ("- tap 12", .tap(element: 12)),

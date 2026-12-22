@@ -1,4 +1,4 @@
-// Modified for YQcontrol (2026): models can open their connection early.
+// Modified for YQcontrol (2026): models can open their connection early; more actions, questions and loops.
 
 import Foundation
 
@@ -77,6 +77,17 @@ public enum SwipeDirection: String, Sendable, Codable, CaseIterable {
     case up, down, left, right
 }
 
+public enum VolumeChange: String, Sendable, Codable, CaseIterable {
+    case up, down
+}
+
+/// The parts of iOS that are pulled in from the edge of the screen.
+public enum SystemPanel: String, Sendable, Codable, CaseIterable {
+    case controlCenter = "control_center"
+    case notifications
+    case appSwitcher = "app_switcher"
+}
+
 /// One step decided by a model.
 ///
 /// Models write actions as text, one per line. The line format, which `ActionModels` parses and
@@ -87,11 +98,24 @@ public enum SwipeDirection: String, Sendable, Codable, CaseIterable {
 ///     type "<text>"             into the focused field
 ///     enter                     the keyboard's Return, Search or Send key
 ///     swipe <up|down|left|right>
+///     flick <up|down|left|right>  a quick swipe, as to the next video
+///     double_tap <number>
+///     hold <number>             touch a listed element and hold it
+///     drag <x1> <y1> <x2> <y2>  from one point to another
+///     back                      the swipe from the left edge
+///     clear                     empties the focused field
+///     volume <up|down> <steps>
+///     show <control_center|notifications|app_switcher>
+///     link "<url>"
 ///     home
 ///     open "<app name>"
 ///     wait <seconds>
 ///     confirm "<what>"          the next action is risky; the loop counts down first
 ///     say "<text>"              a short answer for the user
+///     ask "<question>"          the task needs an answer from the user before it can go on
+///     every <seconds> "<task>"  does the task again and again until the user says stop
+///     close_apps                closes every app, this one and its helper last
+///     turn_off                  the same, asked for as "turn yourself off"
 ///     done "<few words>"        the instruction is complete
 public enum Action: Sendable, Equatable {
     case tap(element: Int)
@@ -99,17 +123,31 @@ public enum Action: Sendable, Equatable {
     case type(text: String)
     case enter
     case swipe(SwipeDirection)
+    case flick(SwipeDirection)
+    case doubleTap(element: Int)
+    case hold(element: Int)
+    case drag(fromX: Double, fromY: Double, toX: Double, toY: Double)
+    case back
+    case clearText
+    case volume(VolumeChange, steps: Int)
+    case show(SystemPanel)
+    case link(url: String)
     case home
     case open(app: String)
     case wait(seconds: Double)
     case confirm(what: String)
     case say(text: String)
+    case ask(question: String)
+    case repeatEvery(seconds: Double, task: String)
+    case closeApps
+    case turnOff
     case done(summary: String)
 
-    /// Whether a `PhoneControl` performs this action. `confirm`, `say` and `done` are handled by the loop.
+    /// Whether a `PhoneControl` performs this action. The others are handled by the loop, and
+    /// `closeApps` and `turnOff` by the app around it.
     public var touchesPhone: Bool {
         switch self {
-        case .confirm, .say, .done: false
+        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .done: false
         default: true
         }
     }
@@ -177,12 +215,17 @@ public struct ModelRequest: Sendable {
     /// True while the user is still speaking: `instruction` then ends with their words so far,
     /// cut off mid-sentence, and the model is asked again as they say more.
     public var sentenceUnfinished: Bool
+    /// True when the last line of `instruction` answers a question or changes a task that was still
+    /// under way, so it can't be carried out by itself.
+    public var continuesTask: Bool
 
-    public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false) {
+    public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false,
+                continuesTask: Bool = false) {
         self.instruction = instruction
         self.observation = observation
         self.history = history
         self.sentenceUnfinished = sentenceUnfinished
+        self.continuesTask = continuesTask
     }
 }
 
@@ -265,11 +308,25 @@ public struct AgentStatus: Sendable, Equatable {
     public var detail: String
     /// Seconds left before a risky action runs, while `phase` is `.confirming`.
     public var countdown: Double?
+    /// When a wait or the pause between two rounds of a loop ends, to count down to.
+    public var until: Date?
+    /// Whether `detail` is said to the user, an answer or a question, and fit to read out.
+    public var isForUser: Bool
 
-    public init(phase: AgentPhase, label: String, detail: String = "", countdown: Double? = nil) {
+    public init(phase: AgentPhase, label: String, detail: String = "", countdown: Double? = nil, until: Date? = nil,
+                isForUser: Bool = false) {
         self.phase = phase
         self.label = label
         self.detail = detail
         self.countdown = countdown
+        self.until = until
+        self.isForUser = isForUser
     }
+}
+
+/// What the loop asks of the app around it.
+public enum AgentRequest: Sendable, Equatable {
+    /// Close every app on the phone, this one and its helper last. `turnOff` is the same thing asked
+    /// for as "turn yourself off".
+    case closeApps, turnOff
 }

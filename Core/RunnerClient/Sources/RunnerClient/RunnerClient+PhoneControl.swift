@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): more actions.
+
 import Foundation
 import StardiveProtocol
 
@@ -49,6 +51,9 @@ extension RunnerClient: PhoneControl {
     /// - `swipe` up and down page through content, as the runner advises (`page`, a precise
     ///   screenful with no momentum); up means the finger moves up, so it reveals what is below.
     ///   Left and right swipe across the middle of the screen, over 60% of its width.
+    /// - `flick` is one quick swipe over half the screen, which pages through videos. Unlike `page`
+    ///   it reads nothing from the screen, so it stays quick while a video plays.
+    /// - `volume` presses the volume buttons, which needs YQcontrol's own iCTRL.
     /// - `open(app:)` resolves the name to a bundle id with `resolve_app`, preferring a result
     ///   whose name matches exactly, and launches it; when nothing resolves, the name itself is
     ///   launched as a bundle id. A locked phone opens no app: then this throws `phoneLocked`.
@@ -69,6 +74,32 @@ extension RunnerClient: PhoneControl {
             _ = try await call("type", ["text": "", "submit": true, "settle": false])
         case .swipe(let direction):
             try await swipe(direction, width: observation.width, height: observation.height)
+        case .flick(let direction):
+            try await flick(direction, on: observation)
+        case .doubleTap, .hold:
+            let spot = try point(of: action, in: observation)
+            if case .hold = action {
+                _ = try await call("long_press", ["x": .number(spot.x), "y": .number(spot.y), "duration": 1.2, "settle": false])
+            } else {
+                _ = try await call("double_tap", ["x": .number(spot.x), "y": .number(spot.y), "settle": false])
+            }
+        case .drag(let fromX, let fromY, let toX, let toY):
+            try await drag(from: (fromX, fromY), to: (toX, toY), seconds: 0.6)
+        case .back:
+            let size = try await dimensions(of: observation)
+            try await drag(from: (1, size.height * 0.5), to: (size.width * 0.75, size.height * 0.5), seconds: 0.25)
+        case .clearText:
+            _ = try await call("clear_text")
+        case .volume(let change, let steps):
+            do {
+                _ = try await call("press_button", ["button": .string("volume_\(change.rawValue)"), "count": .number(Double(steps))])
+            } catch RunnerError.rpc(code: Self.methodNotFound, message: _) {
+                throw RunnerError.outdated("the volume buttons")
+            }
+        case .show(let panel):
+            try await show(panel, size: dimensions(of: observation))
+        case .link(let url):
+            _ = try await call("open_url", ["url": .string(url)])
         case .home:
             _ = try await call("home")
         case .open(let app):
@@ -79,6 +110,8 @@ extension RunnerClient: PhoneControl {
             throw RunnerError.notAPhoneAction("confirm")
         case .say:
             throw RunnerError.notAPhoneAction("say")
+        case .ask, .repeatEvery, .closeApps, .turnOff:
+            throw RunnerError.notAPhoneAction("\(action)")
         case .done:
             throw RunnerError.notAPhoneAction("done")
         }
@@ -110,7 +143,7 @@ extension RunnerClient: PhoneControl {
     /// Where a tap lands: the centre of the element's listed (on-screen) frame, or the point given.
     private func point(of action: Action, in observation: Observation) throws -> (x: Double, y: Double) {
         switch action {
-        case .tap(let index):
+        case .tap(let index), .doubleTap(let index), .hold(let index):
             guard let element = observation.element(index) else {
                 throw RunnerError.unknownElement(index, listed: observation.elements.count)
             }
@@ -143,6 +176,61 @@ extension RunnerClient: PhoneControl {
 
     /// JSON-RPC's code for a method the server does not have.
     private static let methodNotFound = -32601
+
+    /// Closes every app through the app switcher, YQcontrol and iCTRL last. False when this iCTRL
+    /// doesn't know how. The answer comes before the closing starts.
+    public func clearApps() async throws -> Bool {
+        do {
+            _ = try await call("clear_apps", timeout: 10)
+            return true
+        } catch RunnerError.rpc(code: Self.methodNotFound, message: _) {
+            return false
+        }
+    }
+
+    /// The screen in points. An action the loop took without looking has no observation to go by.
+    private func dimensions(of observation: Observation) async throws -> (width: Double, height: Double) {
+        if observation.width > 0, observation.height > 0 { return (observation.width, observation.height) }
+        let frame = try await screen(root: nil)
+        return (frame.width, frame.height)
+    }
+
+    private func flick(_ direction: SwipeDirection, on observation: Observation) async throws {
+        let size = try await dimensions(of: observation)
+        let start: (x: Double, y: Double) = switch direction {
+        case .up: (0.5, 0.74)
+        case .down: (0.5, 0.26)
+        case .left: (0.82, 0.5)
+        case .right: (0.18, 0.5)
+        }
+        let isVertical = direction == .up || direction == .down
+        _ = try await call("swipe", ["direction": .string(direction.rawValue), "x": .number(size.width * start.x),
+                                     "y": .number(size.height * start.y),
+                                     "distance": .number(isVertical ? size.height * 0.48 : size.width * 0.64),
+                                     "velocity": "normal", "settle": false])
+    }
+
+    private func drag(from: (x: Double, y: Double), to: (x: Double, y: Double), seconds: Double) async throws {
+        _ = try await call("drag", ["from_x": .number(from.x), "from_y": .number(from.y), "to_x": .number(to.x),
+                                    "to_y": .number(to.y), "duration": .number(seconds), "settle": false])
+    }
+
+    /// Pulls a system panel in from its edge of the screen.
+    private func show(_ panel: SystemPanel, size: (width: Double, height: Double)) async throws {
+        switch panel {
+        case .controlCenter:
+            try await drag(from: (size.width * 0.93, 2), to: (size.width * 0.86, size.height * 0.55), seconds: 0.3)
+        case .notifications:
+            try await drag(from: (size.width * 0.12, 2), to: (size.width * 0.14, size.height * 0.75), seconds: 0.3)
+        case .appSwitcher:
+            // Up from the bottom edge and then still for a moment.
+            let x = size.width / 2, bottom = size.height - 2, top = size.height * 0.57
+            let rising = (0...8).map { bottom - (bottom - top) * Double($0) / 8 }
+            let path = rising + Array(repeating: top, count: 14)
+            let points = path.map { JSONValue.object(["x": .number(x), "y": .number($0)]) }
+            _ = try await call("drag", ["points": .array(points), "duration": 1.2, "settle": false])
+        }
+    }
 
     private func swipe(_ direction: SwipeDirection, width: Double, height: Double) async throws {
         switch direction {

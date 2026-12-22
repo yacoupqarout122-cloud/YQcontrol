@@ -1,4 +1,5 @@
-// Modified for YQcontrol (2026): speech during a task pauses it, then the task carries on.
+// Modified for YQcontrol (2026): speech during a task pauses it, then the task carries on; stopping and
+// carrying on by voice, questions to the user, and loops.
 
 import Foundation
 import StardiveProtocol
@@ -62,6 +63,20 @@ import StardiveProtocol
 /// `pauseTimeout`: words that were heard count as said, so a lone "stop" still stops, and noise
 /// is dropped.
 ///
+/// **Stopping and carrying on.** An utterance that begins with a stop ends the task at once; what
+/// follows it, as in "stop and scroll back up", is then a new instruction. The task is remembered:
+/// "continue" goes back to it, and a correction ("no, Instagram") takes it up again with that added.
+///
+/// **Questions.** When the model asks the user something, the turn ends and the task waits up to
+/// `AgentLoopConfig.questionTimeout`. The next utterance is the answer, and the task goes on from
+/// where it was with the question and the answer added to its instruction.
+///
+/// **Loops.** "Every 10 seconds scroll to the next video" repeats until the user stops it: a gesture
+/// when one is enough (see `RepeatRequest`), otherwise a turn of its own each time. A stop holds the
+/// loop, and "return to the loop" starts it again. Any other request made meanwhile is carried out
+/// first, and the loop then goes on by itself. While it runs, only speech that sounds like a request
+/// counts (see `LocalCommand.isAddressed`), because the videos are heard too.
+///
 /// **Local commands** ("stop", "cancel", "never mind", "go home", "home", "scroll down",
 /// "scroll up"; see `LocalCommand`) never reach the model. Each halts the current task and any
 /// countdown first; the navigation ones then act on the phone.
@@ -80,6 +95,8 @@ public actor AgentLoop {
     public nonisolated let statuses: AsyncStream<AgentStatus>
     /// One value per task, when it ends. Read by one consumer.
     public nonisolated let metrics: AsyncStream<TaskMetrics>
+    /// What the app around the loop has to do. Read by one consumer.
+    public nonisolated let requests: AsyncStream<AgentRequest>
 
     private let phone: any PhoneControl
     private let model: any ActionModel
@@ -87,6 +104,7 @@ public actor AgentLoop {
     private let clock: any AgentClock
     private let statusOutput: AsyncStream<AgentStatus>.Continuation
     private let metricsOutput: AsyncStream<TaskMetrics>.Continuation
+    private let requestsOutput: AsyncStream<AgentRequest>.Continuation
 
     private var lastStatus = AgentStatus.listening
     private var assignment: Assignment?
@@ -118,11 +136,22 @@ public actor AgentLoop {
     /// Counts what was heard while paused, so an older timeout can tell it was overtaken.
     private var pauseCount = 0
 
+    /// What the user stopped last, for "continue" and for a correction after the stop.
+    private var stopped: (assignment: Assignment, at: Date)?
+    /// The loop the user asked for; kept while it is held, until another one replaces it.
+    private var routine: Routine?
+    /// Whether the loop is on hold because the user is speaking.
+    private var routineIsPaused = false
+
     /// How long after an action the screen may still be moving. A turn that starts this soon
     /// after an action nobody waited out (an interrupted batch, a batch that ended in `done`, a
     /// local command) settles before it looks.
     private static let unsettledWindow: TimeInterval = 1.5
     private static let tapFreshness: TimeInterval = 2
+    /// How long a stopped task can still be taken up again.
+    private static let stoppedLifetime: TimeInterval = 600
+    /// A loop gives up after this many rounds in a row that failed.
+    private static let failedRounds = 3
 
     public init(
         phone: any PhoneControl,
@@ -136,28 +165,43 @@ public actor AgentLoop {
         self.clock = clock
         (statuses, statusOutput) = AsyncStream.makeStream()
         (metrics, metricsOutput) = AsyncStream.makeStream()
+        (requests, requestsOutput) = AsyncStream.makeStream()
         statusOutput.yield(.listening)
     }
 
     deinit {
         statusOutput.finish()
         metricsOutput.finish()
+        requestsOutput.finish()
     }
 
     // MARK: - What the app calls
 
     /// Acts on a finished utterance: a local command runs at once, anything else interrupts the
     /// running task and starts a turn. Returns immediately; the work runs in a task the loop owns.
-    public func handle(utterance: String) {
+    /// `isTyped` text is always meant for the loop, whatever it says.
+    public func handle(utterance: String, isTyped: Bool = false) {
         let heard = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !heard.isEmpty else { return }
+        if isLooping, !isTyped, !LocalCommand.isAddressed(heard) {
+            if routineIsPaused { resume() }
+            return
+        }
+        if let rest = LocalCommand.afterStop(heard, anywhere: isLooping) {
+            run(.stop, heard: heard)
+            if !rest.isEmpty { handle(utterance: rest, isTyped: isTyped) }
+            return
+        }
         if let command = LocalCommand(utterance: heard) {
             run(command, heard: heard)
             return
         }
 
-        if pausedAssignmentID != nil, LocalCommand.onlyCarriesOn(heard) {
-            resume()
+        let isAnswer = assignment?.question != nil
+        if !isAnswer, LocalCommand.onlyCarriesOn(heard), carryOn(with: heard) { return }
+        // In the middle of a task it belongs to that task, which the model finishes first.
+        if !isAnswer, pausedAssignmentID == nil, let request = RepeatRequest.read(heard) {
+            start(request)
             return
         }
 
@@ -179,9 +223,20 @@ public actor AgentLoop {
     /// otherwise a fresh task. `isSpoken` is false when `heard` is the transcript so far of a
     /// sentence the user is still speaking.
     private func begin(_ heard: String, isSpoken: Bool, at now: Date) {
-        if var corrected = assignment, corrected.acceptsCorrection(at: now, window: config.correctionWindow) {
+        if assignment == nil, LocalCommand.corrects(heard), let last = stopped, now.timeIntervalSince(last.at) <= Self.stoppedLifetime {
+            // "Stop" and then "no, Instagram": the stopped task, put right.
+            assignment = last.assignment
+            assignment?.endedAt = nil
+        }
+        stopped = nil
+        if var corrected = assignment, !corrected.isRound, corrected.acceptsCorrection(at: now, window: config.correctionWindow) {
+            corrected.isContinued = corrected.endedAt == nil
             // A sentence whose turn died before it ended is replaced, not kept as an instruction line.
             if corrected.isSpoken { corrected.earlier = corrected.instruction }
+            if let question = corrected.question {
+                corrected.earlier += "\n(You asked: \(question) The answer follows.)"
+                corrected.question = nil
+            }
             corrected.spoken = heard
             corrected.isSpoken = isSpoken
             corrected.spokenAt = isSpoken ? now : nil
@@ -223,6 +278,10 @@ public actor AgentLoop {
     public func handle(partial: String) {
         let heard = partial.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !heard.isEmpty else { return }
+        if isLooping {
+            pauseLoop(hearing: heard)
+            return
+        }
         if isCountingDown {
             isCountingDown = false
             work?.cancel()
@@ -275,6 +334,23 @@ public actor AgentLoop {
             work?.cancel()
             speechMoved()
         }
+        showPause(hearing: heard)
+        return true
+    }
+
+    /// Holds the loop while the user speaks to it. What a video says goes on unheard, and so does
+    /// speech that has no words yet.
+    private func pauseLoop(hearing heard: String) {
+        guard LocalCommand.isAddressed(heard) else { return }
+        if !routineIsPaused {
+            routineIsPaused = true
+            work?.cancel()
+            speechMoved()
+        }
+        showPause(hearing: heard)
+    }
+
+    private func showPause(hearing heard: String) {
         emit(.paused(hearing: heard))
         pauseCount += 1
         let count = pauseCount
@@ -282,12 +358,11 @@ public actor AgentLoop {
             try? await clock.sleep(seconds: config.pauseTimeout)
             await self?.endPause(count, heard: heard)
         }
-        return true
     }
 
     /// Ends a pause whose sentence never finished, unless more was heard since `count`.
     private func endPause(_ count: Int, heard: String) {
-        guard count == pauseCount, pausedAssignmentID != nil else { return }
+        guard count == pauseCount, pausedAssignmentID != nil || routineIsPaused else { return }
         if LocalCommand(utterance: heard) != nil || Transcript.words(heard).count >= 2 {
             handle(utterance: heard)
         } else {
@@ -295,10 +370,108 @@ public actor AgentLoop {
         }
     }
 
-    /// Goes back to the paused task as it was.
+    /// Goes back to the paused task or loop as it was.
     private func resume() {
+        if routineIsPaused {
+            startWork { await self.goOn() }
+            return
+        }
         guard let current = assignment, current.id == pausedAssignmentID else { return }
         startTurn(on: current, heard: current.spoken, at: clock.now())
+    }
+
+    /// Goes on with what is paused, was stopped or is held: "continue", "return to the loop". False
+    /// when there is nothing to go on with, and the words are then an utterance like any other.
+    private func carryOn(with heard: String) -> Bool {
+        if pausedAssignmentID != nil || routineIsPaused {
+            resume()
+            return true
+        }
+        // Only "um" or "okay", with nothing waiting for it.
+        let said = LocalCommand.normalised(heard)
+        if said.isEmpty { return unfinishedWork == 0 || assignment?.endedAt != nil }
+        // "Yes" answers something; it brings nothing back.
+        guard !["yes", "yeah", "نعم", "ايوه"].contains(said) else { return false }
+        let now = clock.now()
+        if !LocalCommand.meansTheLoop(heard), var last = stopped?.assignment, let at = stopped?.at,
+           now.timeIntervalSince(at) <= Self.stoppedLifetime {
+            stopped = nil
+            last.endedAt = nil
+            last.spokenAt = now
+            assignment = last
+            startTurn(on: last, heard: last.spoken, at: now)
+            return true
+        }
+        guard routine?.isOn == false else { return false }
+        routine?.isOn = true
+        assignment = nil
+        stopped = nil
+        startWork { await self.goOn() }
+        return true
+    }
+
+    // MARK: - Loops
+
+    /// Whether a loop has the phone, rather than a request made while it runs.
+    private var isLooping: Bool { routine?.isOn == true && (assignment == nil || assignment?.isRound == true) }
+
+    private func start(_ request: RepeatRequest) {
+        assignment = nil
+        stopped = nil
+        routine = Routine(request)
+        startWork { await self.goOn() }
+    }
+
+    /// What follows when a piece of work is over: the loop, if one is on, or listening.
+    private func goOn() async {
+        guard routine?.isOn == true else {
+            emit(.listening)
+            return
+        }
+        assignment = nil
+        var failures = 0
+        while !Task.isCancelled, let current = routine, current.isOn {
+            let next = clock.now().addingTimeInterval(current.request.seconds)
+            emit(.looping(current.request.task, rounds: current.rounds, next: next))
+            do {
+                try await clock.sleep(seconds: current.request.seconds)
+                try Task.checkCancellation()
+                if let move = current.request.move {
+                    emit(.acting(move, detail: current.request.task))
+                    // Neither a scroll nor a flick uses the elements or the size of the screen.
+                    let anyScreen = Observation(jpeg: nil, width: 0, height: 0, elements: [])
+                    try await onPhone { try await self.phone.perform(move, decidedFrom: anyScreen) }
+                    unsettledSince = clock.now()
+                } else {
+                    try await doRound(of: current.request.task)
+                }
+                routine?.rounds += 1
+                failures = 0
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                failures += 1
+                let failure = error as? TaskFailure ?? .model(TaskFailure.describe(error))
+                emit(.failed(failure))
+                try? await clock.sleep(seconds: config.outcomePause)
+                guard !Task.isCancelled else { return }
+                if failures == Self.failedRounds { routine?.isOn = false }
+            }
+            assignment = nil
+            activeTurn = nil
+        }
+        if !Task.isCancelled { emit(.listening) }
+    }
+
+    /// One round of a loop whose task takes the model.
+    private func doRound(of task: String) async throws {
+        let now = clock.now()
+        assignmentCount += 1
+        turnCount += 1
+        assignment = Assignment(id: assignmentCount, spoken: task, isSpoken: true, spokenAt: now, isRound: true)
+        activeTurn = (turnCount, assignmentCount)
+        var turn = Turn(serial: turnCount, assignmentID: assignmentCount, heard: task, startedAt: now, spokenAt: now,
+                        metrics: TaskMetrics(instruction: task, utteranceReceivedAt: now))
+        try await pursue(&turn)
     }
 
     // MARK: - Work
@@ -310,6 +483,7 @@ public actor AgentLoop {
         speechMoved()
         isCountingDown = false
         pausedAssignmentID = nil
+        routineIsPaused = false
         pauseCount += 1
         unfinishedWork += 1
         work = Task {
@@ -319,8 +493,11 @@ public actor AgentLoop {
         }
     }
 
-    /// Ends the task for good (it will not be corrected), shows `status`, then returns to listening.
+    /// Ends the task (it will not be corrected, only taken up again on request) and holds the loop,
+    /// shows `status`, then returns to listening.
     private func dismiss(showing status: AgentStatus) {
+        if let current = assignment, !current.isRound, current.endedAt == nil { stopped = (current, clock.now()) }
+        routine?.isOn = false
         assignment = nil
         emit(status)
         startWork { await self.returnToListening() }
@@ -329,7 +506,7 @@ public actor AgentLoop {
     private func returnToListening() async {
         try? await clock.sleep(seconds: config.outcomePause)
         guard !Task.isCancelled else { return }
-        emit(.listening)
+        await goOn()
     }
 
     private func emit(_ status: AgentStatus) {
@@ -348,14 +525,43 @@ public actor AgentLoop {
             runOnPhone(.home, heard: heard)
         case .scrollDown:
             // Content further down comes into view when the finger moves up.
-            runOnPhone(.swipe(.up), heard: heard)
+            runOnPhone(scroll(.up), heard: heard)
         case .scrollUp:
-            runOnPhone(.swipe(.down), heard: heard)
+            runOnPhone(scroll(.down), heard: heard)
+        case .volume(let change, let steps):
+            runOnPhone(.volume(change, steps: steps), heard: heard)
+        case .closeApps:
+            close(.closeApps)
+        case .turnOff:
+            close(.turnOff)
         }
     }
 
-    /// Halts the current task, then performs one action the user asked for directly.
+    /// Among videos, which the loop flicks through, one scroll is one video.
+    private func scroll(_ direction: SwipeDirection) -> Action {
+        if case .flick? = routine?.request.move { return .flick(direction) }
+        return .swipe(direction)
+    }
+
+    /// Ends everything and has the app close all apps.
+    private func close(_ request: AgentRequest) {
+        dismiss(showing: .closing)
+        routine = nil
+        stopped = nil
+        requestsOutput.yield(request)
+    }
+
+    /// Halts the current task, then performs one action the user asked for directly. A change of the
+    /// volume leaves a task that was paused for it as it was.
     private func runOnPhone(_ action: Action, heard: String) {
+        if case .volume = action, let current = assignment, current.id == pausedAssignmentID {
+            emit(.acting(action, detail: heard))
+            startWork {
+                await self.performLocal(action, thenGoingOn: false)
+                await self.takeUp(current)
+            }
+            return
+        }
         assignment = nil
         emit(.acting(action, detail: heard))
         startWork {
@@ -363,7 +569,13 @@ public actor AgentLoop {
         }
     }
 
-    private func performLocal(_ action: Action) async {
+    /// Goes on with a task that made way for a moment, unless something else came meanwhile.
+    private func takeUp(_ task: Assignment) {
+        guard !Task.isCancelled, assignment?.id == task.id, let current = assignment else { return }
+        startTurn(on: current, heard: current.spoken, at: clock.now())
+    }
+
+    private func performLocal(_ action: Action, thenGoingOn: Bool = true) async {
         do {
             // A look still in flight is waited out, so the phone is never asked two things at
             // once, and dropped: it shows the screen before this action.
@@ -374,11 +586,11 @@ public actor AgentLoop {
             // Cancellation of the request doesn't undo a gesture that reached the phone.
             defer { unsettledSince = clock.now() }
             try await onPhone { try await self.phone.perform(action, decidedFrom: observation) }
-            emit(.listening)
+            if thenGoingOn { await goOn() }
         } catch {
             guard !Task.isCancelled, let failure = error as? TaskFailure else { return }
             emit(.failed(failure))
-            await returnToListening()
+            if thenGoingOn { await returnToListening() } else { try? await clock.sleep(seconds: config.outcomePause) }
         }
     }
 
@@ -418,7 +630,29 @@ public actor AgentLoop {
         turn.metrics.totalTime = clock.now().timeIntervalSince(reference)
         metricsOutput.yield(turn.metrics)
         guard !Task.isCancelled else { return }
-        await returnToListening()
+        switch turn.sequel {
+        case .none:
+            await returnToListening()
+        case .answer:
+            await waitForAnswer(turn.assignmentID)
+        case .loop(let request):
+            stopped = nil
+            routine = Routine(request)
+            await goOn()
+        case .request(let request):
+            routine = nil
+            requestsOutput.yield(request)
+            await returnToListening()
+        }
+    }
+
+    /// Leaves the question up until the user has answered it, or for `questionTimeout`.
+    private func waitForAnswer(_ assignmentID: Int) async {
+        try? await clock.sleep(seconds: config.questionTimeout)
+        guard !Task.isCancelled else { return }
+        if assignment?.id == assignmentID { assignment?.question = nil }
+        end(assignmentID)
+        await goOn()
     }
 
     /// Looks, asks and acts until the model says `done`. Throws `TaskFailure` for a failure and
@@ -539,7 +773,7 @@ public actor AgentLoop {
         }
         let request = ModelRequest(
             instruction: assignment.instruction, observation: observation, history: assignment.history,
-            sentenceUnfinished: early
+            sentenceUnfinished: early, continuesTask: assignment.isContinued
         )
         turn.metrics.modelCalls += 1
         if early { turn.metrics.earlyModelCalls += 1 }
@@ -622,7 +856,27 @@ public actor AgentLoop {
                 case .say(let text):
                     record(CompletedStep(action: action), for: turn.assignmentID)
                     turn.answer = text
-                    emit(.acting(action, detail: text))
+                    emit(.answering(text))
+                case .ask(let question):
+                    record(CompletedStep(action: action, outcome: "asked"), for: turn.assignmentID)
+                    guard assignment?.isRound != true else { throw TaskFailure.model(question) }
+                    if assignment?.id == turn.assignmentID { assignment?.question = question }
+                    turn.isDone = true
+                    turn.metrics.waitsForAnswer = true
+                    turn.sequel = .answer
+                    emit(.asking(question))
+                case .repeatEvery(let seconds, let task):
+                    record(CompletedStep(action: action), for: turn.assignmentID)
+                    // The task of a round is what is being repeated already.
+                    if assignment?.isRound != true { turn.sequel = .loop(RepeatRequest(seconds: seconds, task: task)) }
+                    end(turn.assignmentID)
+                    turn.isDone = true
+                case .closeApps, .turnOff:
+                    record(CompletedStep(action: action), for: turn.assignmentID)
+                    end(turn.assignmentID)
+                    turn.isDone = true
+                    turn.sequel = .request(action == .closeApps ? .closeApps : .turnOff)
+                    emit(.closing)
                 case .confirm(let what):
                     announcedRisk = what
                 default:
@@ -686,7 +940,11 @@ public actor AgentLoop {
                             return touchedPhone ? .lookAgain(afterTouching: true) : .askAgain
                         }
                     }
-                    emit(.acting(action, detail: heard(in: turn)))
+                    if case .wait(let seconds) = action, seconds >= 1.5 {
+                        emit(.waiting(until: clock.now().addingTimeInterval(seconds), detail: heard(in: turn)))
+                    } else {
+                        emit(.acting(action, detail: heard(in: turn)))
+                    }
                     try await perform(together, decidedFrom: observation, turn: &turn)
                     expectsEditor = together.last.flatMap { observation.target(of: $0)?.editorKind } != nil
                     if trustAfter != .asObserved { turn.unconfirmedEditor = nil }
@@ -800,7 +1058,8 @@ public actor AgentLoop {
     /// at the name the transcript ends in, which the next word may change.
     private func needsRestOfSentence(_ action: Action, on observation: Observation, heard: String) -> Bool {
         switch action {
-        case .done, .say, .confirm, .type, .enter:
+        case .done, .say, .confirm, .type, .enter, .ask, .repeatEvery, .closeApps, .turnOff, .link, .clearText,
+             .doubleTap, .hold, .drag, .back, .flick, .volume, .show:
             return true
         case .wait, .swipe, .home:
             return false
@@ -847,6 +1106,7 @@ public actor AgentLoop {
     /// `actions` is one action, or several taps for the phone to send together.
     private func perform(_ actions: [Action], decidedFrom observation: Observation, turn: inout Turn) async throws {
         func target(_ action: Action) -> String { observation.target(of: action)?.label ?? "" }
+        let began = clock.now()
         do {
             if actions.count == 1 {
                 try await phone.perform(actions[0], decidedFrom: observation)
@@ -857,7 +1117,12 @@ public actor AgentLoop {
             if Task.isCancelled {
                 unsettledSince = clock.now()
                 for action in actions {
-                    record(CompletedStep(action: action, target: target(action), outcome: "interrupted; it may not have happened"), for: turn.assignmentID)
+                    var outcome = "interrupted; it may not have happened"
+                    if case .wait(let seconds) = action {
+                        let left = max(0, seconds - clock.now().timeIntervalSince(began))
+                        outcome = "interrupted with \(Int(left.rounded(.up))) seconds left"
+                    }
+                    record(CompletedStep(action: action, target: target(action), outcome: outcome), for: turn.assignmentID)
                 }
                 throw CancellationError()
             }
@@ -972,6 +1237,12 @@ private struct Assignment {
     var history: [CompletedStep] = []
     /// When the last turn ended; nil while one is running.
     var endedAt: Date?
+    /// What the model asked the user, until it is answered.
+    var question: String?
+    /// Whether `spoken` answers a question or changes a task that wasn't finished.
+    var isContinued = false
+    /// Whether this is one round of a loop.
+    var isRound = false
 
     /// What the user asked for, with corrections on new lines.
     var instruction: String { earlier.isEmpty ? spoken : earlier + "\n" + spoken }
@@ -998,8 +1269,28 @@ private struct Turn: Sendable {
     var missedPoint: MissedPoint?
     /// The text of the turn's latest `say`.
     var answer: String?
-    /// Whether the model has declared the instruction complete.
+    /// Whether the model has declared the instruction complete, or ended the turn otherwise.
     var isDone = false
+    var sequel = Sequel.none
+
+    /// What comes after the turn.
+    enum Sequel: Sendable {
+        case none
+        /// The user's answer to a question.
+        case answer
+        case loop(RepeatRequest)
+        case request(AgentRequest)
+    }
+}
+
+/// Something done again and again.
+private struct Routine {
+    let request: RepeatRequest
+    var rounds = 0
+    /// False once the user has stopped it, until they ask for it back.
+    var isOn = true
+
+    init(_ request: RepeatRequest) { self.request = request }
 }
 
 /// A look at the screen taken while the user was still speaking.

@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): the actions the loop keeps, and folding Arabic.
+
 import XCTest
 @testable import StardiveProtocol
 
@@ -17,5 +19,16 @@ final class ContractTests: XCTestCase {
         XCTAssertFalse(Action.confirm(what: "Send the message").touchesPhone)
         XCTAssertFalse(Action.say(text: "It is 7 degrees").touchesPhone)
         XCTAssertFalse(Action.done(summary: "Sent").touchesPhone)
+        XCTAssertTrue(Action.volume(.up, steps: 2).touchesPhone)
+        for action in [Action.ask(question: "?"), .repeatEvery(seconds: 5, task: "x"), .closeApps, .turnOff] {
+            XCTAssertFalse(action.touchesPhone)
+        }
+    }
+
+    func testSpellingsOfArabicAreMadeOne() {
+        XCTAssertEqual(SpokenText.words("أغلقْ الشّاشة، ١٠ ثوانٍ!"), ["اغلق", "الشاشه", "10", "ثوان"])
+        XCTAssertEqual(SpokenText.words("What's up, Sam?"), ["whats", "up", "sam"])
+        XCTAssertTrue(SpokenText.isArabic("أي تطبيق: Instagram؟ أم واتساب"))
+        XCTAssertFalse(SpokenText.isArabic("Which app?"))
     }
 }

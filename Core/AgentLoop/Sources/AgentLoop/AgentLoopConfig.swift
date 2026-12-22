@@ -1,4 +1,4 @@
-// Modified for YQcontrol (2026): pausing for speech.
+// Modified for YQcontrol (2026): pausing for speech, and questions.
 
 import Foundation
 
@@ -43,6 +43,8 @@ public struct AgentLoopConfig: Sendable {
     /// How long a paused task waits after the last thing it heard before it carries on by
     /// itself, for noise that never becomes a sentence.
     public var pauseTimeout: TimeInterval
+    /// How long a task that asked the user something waits for the answer.
+    public var questionTimeout: TimeInterval
 
     public init(
         maxActions: Int = 25,
@@ -58,7 +60,8 @@ public struct AgentLoopConfig: Sendable {
         maxTapsTogether: Int = 8,
         tapGatherPause: TimeInterval = 0.04,
         pausesForSpeech: Bool = false,
-        pauseTimeout: TimeInterval = 5
+        pauseTimeout: TimeInterval = 5,
+        questionTimeout: TimeInterval = 60
     ) {
         self.maxActions = maxActions
         self.maxModelCalls = maxModelCalls
@@ -74,5 +77,6 @@ public struct AgentLoopConfig: Sendable {
         self.tapGatherPause = tapGatherPause
         self.pausesForSpeech = pausesForSpeech
         self.pauseTimeout = pauseTimeout
+        self.questionTimeout = questionTimeout
     }
 }

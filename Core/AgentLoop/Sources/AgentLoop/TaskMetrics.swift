@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): tasks that asked the user something.
+
 import Foundation
 import StardiveProtocol
 
@@ -16,6 +18,8 @@ public struct TaskMetrics: Sendable, Equatable {
     /// The instruction sent to the model, corrections included.
     public var instruction: String
     public var outcome: Outcome
+    /// Whether the model ended the turn with a question, so the task isn't over yet.
+    public var waitsForAnswer = false
     /// When the utterance ended. For a turn that started while the user was speaking and was
     /// interrupted before the sentence ended, when the turn started.
     public var utteranceReceivedAt: Date

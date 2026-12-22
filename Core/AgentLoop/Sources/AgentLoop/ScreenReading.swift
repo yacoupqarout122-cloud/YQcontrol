@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): more actions that touch an element.
+
 import StardiveProtocol
 
 extension ScreenElement {
@@ -32,7 +34,7 @@ extension Observation {
     /// The element a tap acts on; nil for other actions and for taps that hit nothing listed.
     func target(of action: Action) -> ScreenElement? {
         switch action {
-        case .tap(let index): element(index)
+        case .tap(let index), .doubleTap(let index), .hold(let index): element(index)
         case .tapPoint(let x, let y): element(atX: x, y: y)
         default: nil
         }
@@ -42,7 +44,7 @@ extension Observation {
     /// for other actions and for an element number that is not listed.
     func point(of action: Action) -> (x: Double, y: Double)? {
         switch action {
-        case .tap(let index): element(index).map { ($0.centerX, $0.centerY) }
+        case .tap(let index), .doubleTap(let index), .hold(let index): element(index).map { ($0.centerX, $0.centerY) }
         case .tapPoint(let x, let y): (x, y)
         default: nil
         }
@@ -74,8 +76,13 @@ extension Observation {
     /// Why `action` cannot be performed on this screen, or nil when it can be attempted.
     func problem(with action: Action) -> String? {
         switch action {
-        case .tap(let index) where element(index) == nil:
+        case .tap(let index) where element(index) == nil,
+             .doubleTap(let index) where element(index) == nil,
+             .hold(let index) where element(index) == nil:
             "there is no element \(index) on the screen"
+        case .drag(let fromX, let fromY, let toX, let toY)
+            where min(fromX, fromY, toX, toY) < 0 || max(fromX, toX) > width || max(fromY, toY) > height:
+            "a point of the drag is off the screen"
         case .tapPoint(let x, let y) where x < 0 || y < 0 || x > width || y > height:
             "the point is off the screen"
         default:

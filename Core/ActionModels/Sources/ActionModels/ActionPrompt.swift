@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): more actions, questions, loops, timing and Arabic.
+
 import Foundation
 import StardiveProtocol
 
@@ -25,12 +27,25 @@ public enum ActionPrompt {
         tap_xy <x> <y>          \(tapPoint)
         type "<text>"           type into the focused field
         enter                   press the keyboard's Return, Search or Send key
-        swipe <up|down|left|right>
+        swipe <up|down|left|right>   the finger's direction: up shows what is further down
+        flick <up|down|left|right>   a quick swipe: up is the next video in TikTok, Reels or Shorts, down the one before
+        double_tap <n>          such as to like a post or zoom
+        hold <n>                touch element n and hold it
+        drag <x1> <y1> <x2> <y2>   for sliders and moving things, positions as in tap_xy
+        back                    go back one screen (the swipe from the left edge)
+        clear                   empty the focused field
+        volume <up|down> <steps>     the volume buttons; 16 steps are the whole range
+        show <control_center|notifications|app_switcher>
+        link "<url>"            open a web address or a link into an app
         home                    go to the Home Screen
         open "<app name>"       open an app directly
         wait <seconds>
         confirm "<what>"        announce a risky action before it
         say "<text>"            a short answer for the user
+        ask "<question>"        ask the user and wait for the answer
+        every <seconds> "<task>"     do the task every so many seconds until the user says stop
+        close_apps              close all background apps, then this assistant
+        turn_off                turn this assistant off
         done "<few words>"      the instruction is complete
 
         Rules:
@@ -48,6 +63,22 @@ public enum ActionPrompt {
         - type needs a focused field: tap the field first unless the keyboard is up.
         - Right before an action that sends, posts, pays, buys or deletes, emit confirm "<what it will do>".
         - Answer questions with say, from what is on the screen.
+        - The instruction is speech, in English, Arabic or both mixed, and may contain misheard \
+        words: take the meaning that fits. Write say, ask and done in the user's language. App \
+        names in open are the English ones.
+        - If something you need was not said and the screen does not tell you (which app, which \
+        person, what to write), or two readings are equally likely, do not guess: reply with only \
+        ask "<short question>", naming the likely choices, such as ask "Which app: Instagram or \
+        WhatsApp?". Otherwise never ask; go ahead.
+        - Later lines of the instruction answer your question or correct what came before. Carry \
+        out the whole task with them: after "open the story" and then "Instagram", open \
+        Instagram and then its story. If the last line is a new task of its own, do only that.
+        - "in 10 seconds" or "after 10 seconds": first do everything that comes before, such as \
+        opening the app, then emit wait 10 and then the step itself. A wait among the steps \
+        already taken is over.
+        - For "every 10 seconds", "keep doing" or "in a loop": first go to the right screen, then \
+        emit every with the one thing to repeat, and nothing after it.
+        - The phone's power button is not available.
         - An instruction marked unfinished is cut off mid-sentence: the user is still speaking, \
         and you will be asked again as they say more. Emit only the steps that are already \
         certain whatever they say next, such as opening the app they named, then stop. If \

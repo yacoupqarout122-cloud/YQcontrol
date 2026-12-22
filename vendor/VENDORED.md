@@ -56,6 +56,12 @@ fallback, `clear` and `submit` are unchanged.
 defaults it to true, and `iCTRLUITests/ActionHandler.swift` gates the lookup. Update both
 Stardive and the runner: older runners ignore the option and still perform the query.
 
+## `press_button` and `clear_apps` (YQcontrol)
+
+Added for YQcontrol, a modified copy of Stardive. `press_button {button, count?}` presses a volume button; the
+power button is left out on purpose. `clear_apps` swipes every app out of the app switcher, YQcontrol and the
+runner last. Both are in `iCTRLUITests/ActionHandler.swift`, with their names in the same lists as `tap_points`.
+
 ## Signed builds
 
 Xcode can select a provisioning profile that disappears before it gets embedded in the

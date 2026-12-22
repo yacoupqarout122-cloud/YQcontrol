@@ -31,6 +31,8 @@ public struct InstantActionModel: ActionModel {
     }
 
     static func app(in request: ModelRequest) -> String? {
+        // "Open Instagram" in the middle of a task is a part of it: the rest is still to be done.
+        guard !request.continuesTask else { return nil }
         // Later lines correct earlier ones, so a complete request on the last line stands by itself.
         guard let line = request.instruction.split(separator: "\n").last, let app = app(named: String(line)) else { return nil }
         let screen = request.observation
@@ -41,13 +43,11 @@ public struct InstantActionModel: ActionModel {
 
     /// The app a sentence asks to open when it asks for nothing else.
     public static func app(named sentence: String) -> String? {
-        let fillers: Set<String> = ["please", "ok", "okay", "now", "just", "um", "uh", "hey", "the", "my", "up"]
-        var words = sentence.lowercased()
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map(String.init)
-            .filter { !fillers.contains($0) }
+        let fillers: Set<String> = ["please", "ok", "okay", "now", "just", "um", "uh", "hey", "the", "my", "up",
+                                    "لي", "تطبيق", "برنامج", "طيب", "يلا", "ممكن", "رجاء"]
+        var words = SpokenText.words(sentence).filter { !fillers.contains($0) }
         if words.count > 2, ["can", "could", "would"].contains(words[0]), words[1] == "you" { words.removeFirst(2) }
-        guard let verb = words.first, ["open", "launch"].contains(verb) else { return nil }
+        guard let verb = words.first, ["open", "launch", "افتح", "افتحي", "افتحلي"].contains(verb) else { return nil }
         words.removeFirst()
         if let app = apps[words.joined()] { return app }
         guard words.count > 1, let last = words.last, ["app", "application"].contains(last) else { return nil }
@@ -68,8 +68,27 @@ public struct InstantActionModel: ActionModel {
         ] {
             apps[name.lowercased().filter { !$0.isWhitespace }] = name
         }
+        for (spoken, name) in arabicNames {
+            apps[spoken] = name
+            apps["ال" + spoken] = name
+        }
         // "Open home" is the Home Screen to most people.
         apps["home"] = nil
         return apps
     }()
+
+    /// How the names sound in Arabic, spelled as `SpokenText` folds them, without spaces.
+    private static let arabicNames: [String: String] = [
+        "كاميرا": "Camera", "كامره": "Camera", "كاميره": "Camera", "صور": "Photos", "اعدادات": "Settings", "ضبط": "Settings",
+        "خرائط": "Maps", "ملاحظات": "Notes", "تقويم": "Calendar", "ساعه": "Clock", "حاسبه": "Calculator", "رسائل": "Messages",
+        "رسايل": "Messages", "طقس": "Weather", "بريد": "Mail", "هاتف": "Phone", "تلفون": "Phone", "متجر": "App Store",
+        "مترجم": "Translate", "محفظه": "Wallet", "سفاري": "Safari", "ابستور": "App Store",
+        "واتساب": "WhatsApp", "واتسب": "WhatsApp", "واتس": "WhatsApp", "وتساب": "WhatsApp", "وتس": "WhatsApp",
+        "انستغرام": "Instagram", "انستجرام": "Instagram", "انستقرام": "Instagram", "انستا": "Instagram",
+        "تيكتوك": "TikTok", "سناب": "Snapchat", "سنابشات": "Snapchat", "يوتيوب": "YouTube",
+        "فيسبوك": "Facebook", "فيس": "Facebook", "ماسنجر": "Messenger", "تلغرام": "Telegram", "تليجرام": "Telegram",
+        "تيليجرام": "Telegram", "تلجرام": "Telegram", "تيليغرام": "Telegram", "نتفلكس": "Netflix", "سبوتيفاي": "Spotify",
+        "جوجل": "Google", "قوقل": "Google", "غوغل": "Google", "جوجلماب": "Google Maps", "كروم": "Chrome", "جيميل": "Gmail",
+        "ديسكورد": "Discord", "زوم": "Zoom", "شيان": "SHEIN",
+    ]
 }

@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): more actions.
+
 import StardiveProtocol
 
 /// How much of the observation a batch was decided from still holds while the batch runs.
@@ -38,7 +40,9 @@ enum ScreenTrust: Equatable {
     func permits(_ action: Action) -> Bool {
         switch (self, action) {
         case (.asObserved, _): true
-        case (.focusOnly, .type), (.focusOnly, .enter): true
+        case (.focusOnly, .type), (.focusOnly, .enter), (.focusOnly, .clearText): true
+        // The volume buttons need nothing from the screen.
+        case (_, .volume): true
         default: false
         }
     }
@@ -46,11 +50,11 @@ enum ScreenTrust: Equatable {
     /// The trust left after `action`, which this trust permitted, was performed.
     func after(_ action: Action, decidedFrom observation: Observation) -> ScreenTrust {
         switch action {
-        case .wait, .confirm, .say, .done:
+        case .wait, .confirm, .say, .done, .volume, .ask, .repeatEvery, .closeApps, .turnOff:
             return self
-        case .type:
+        case .type, .clearText:
             return .focusOnly
-        case .enter, .swipe, .home, .open:
+        case .enter, .swipe, .flick, .home, .open, .doubleTap, .hold, .drag, .back, .show, .link:
             return .unknown
         case .tap(let index):
             guard let element = observation.element(index) else { return .unknown }

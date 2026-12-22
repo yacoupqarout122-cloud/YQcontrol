@@ -18,6 +18,7 @@ jobs:
           brew install xcodegen
       - name: Test the task engine and the speech code
         run: |
+          swift test --package-path Core/StardiveProtocol
           swift test --package-path Core/AgentLoop
           swift test --package-path Core/SonioxSpeech
           swift test --package-path Core/RunnerClient
@@ -47,10 +48,28 @@ jobs:
           echo "Shortcuts:"; python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(' ', k, a.get('title',{}).get('key'), 'modes', a.get('supportedModes'), 'opens app', a.get('openAppWhenRun'), 'auth', a.get('authenticationPolicy')) for k,a in d['actions'].items()]; print(json.dumps(d.get('autoShortcuts'))[:1500])" "$app/Metadata.appintents/extract.actionsdata"
           echo "Addresses:"; strings -a "$app/Stardive" "$app/PlugIns/StardiveWidgets.appex/StardiveWidgets" | grep -oE '(https?|wss?)://[A-Za-z0-9._:-]+' | sort | uniq -c
           echo "Debug server:"; strings -a "$app/Stardive" | grep -ci debugserver || true
+      - name: Build the helper, iCTRL, unsigned
+        run: |
+          set -o pipefail
+          cd vendor/iCTRL
+          make ipa UNSIGNED=1 2>&1 | tee helper.log | grep -E 'error:|warning: .*ActionHandler|Build completed|IPA|✅|❌' || { tail -80 helper.log; exit 1; }
+          cp release/iCTRLUITests-Runner.ipa "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE" && shasum -a 256 iCTRLUITests-Runner.ipa
+      - name: Inspect the helper
+        run: |
+          mkdir helper && unzip -q iCTRLUITests-Runner.ipa -d helper && cd helper/Payload/iCTRLUITests-Runner.app
+          find . -type f | sort | while read -r f; do echo "HELPER $(stat -f %z "$f") $f"; done
+          plutil -convert xml1 -o - Info.plist | sed 's/^/PLIST /'
+          for b in iCTRLUITests-Runner PlugIns/iCTRLUITests.xctest/iCTRLUITests; do echo "== $b"; lipo -archs "$b"; otool -L "$b"; done
+          codesign -d --entitlements - . 2>&1 || true
+          strings -a PlugIns/iCTRLUITests.xctest/iCTRLUITests | grep -E '^(tap_points|press_button|clear_apps)$' | sort | uniq -c
+          echo "Addresses:"; strings -a PlugIns/iCTRLUITests.xctest/iCTRLUITests | grep -oE '(https?|wss?)://[A-Za-z0-9._:-]+' | sort | uniq -c
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: YQcontrol-app
-          path: Stardive.ipa
+          path: |
+            Stardive.ipa
+            iCTRLUITests-Runner.ipa
           if-no-files-found: error
   simulator:
     runs-on: xcode-27

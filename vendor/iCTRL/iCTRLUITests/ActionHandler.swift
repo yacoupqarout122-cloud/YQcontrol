@@ -1,4 +1,5 @@
 // Modified by the Stardive project (2026) from OpenMinis/iCTRL: adds `tap_points` and `type.check_existing`.
+// Modified for YQcontrol (2026): adds `press_button` and `clear_apps`.
 // Every change to this file is described in vendor/VENDORED.md.
 
 import XCTest
@@ -424,6 +425,9 @@ class ActionHandler {
     func dispatch(method: String, params: [String: JSONValue]?) -> ([String: JSONValue]?, JSONRPCError?) {
         // Stardive addition (vendor/VENDORED.md): bare taps, with none of the reads below.
         if method == "tap_points" { return tapPoints(params) }
+        // YQcontrol additions (vendor/VENDORED.md).
+        if method == "press_button" { return pressButton(params) }
+        if method == "clear_apps" { return clearApps() }
         let cmd = ActionCommand(method: method, params: params)
         readFrame = nil
         if let t = cmd.elementType, let raws = Self.typeFilterRaws(t), raws.isEmpty {
@@ -1128,7 +1132,7 @@ class ActionHandler {
         "launch_app", "list_apps", "lock", "long_press", "open", "open_url",
         "page", "page_down", "page_source", "page_up", "reset", "resolve_app",
         "screenshot", "scroll", "scroll_to", "scroll_to_element", "search_app",
-        "search_apps", "snapshot_bench", "swipe", "tap", "tap_element", "tap_points",
+        "search_apps", "snapshot_bench", "swipe", "tap", "tap_element", "tap_points", "press_button", "clear_apps",
         "screen_text", "ocr", "terminate_app", "type", "ui_tree", "unlock", "view_tree", "wait",
     ]
 
@@ -1836,6 +1840,113 @@ class ActionHandler {
         if let last = points.last { fastHandler.noteTap(at: last) }
         lastTapTarget = nil
         return (["message": .string("Tapped \(points.count) point(s)"), "count": .int(points.count)], nil)
+    }
+
+    /// YQcontrol addition (vendor/VENDORED.md). Presses a volume button `count` times (1 to 16, one
+    /// step of volume each). The power button is deliberately not offered.
+    private func pressButton(_ params: [String: JSONValue]?) -> ([String: JSONValue]?, JSONRPCError?) {
+        let buttons: [String: XCUIDevice.Button] = ["volume_up": .volumeUp, "volume_down": .volumeDown]
+        guard let name = params?["button"]?.stringValue, let button = buttons[name] else {
+            return (nil, JSONRPCError(code: -32602, message: "press_button requires button: \"volume_up\" or \"volume_down\"", data: nil))
+        }
+        let count = Int(min(max(params?["count"]?.doubleValue ?? 1, 1), 16))
+        for press in 1...count {
+            if let raised = ObjCException.catching({ XCUIDevice.shared.press(button) }) {
+                return (nil, .serverError("press_button failed: \(raised)"))
+            }
+            if press < count { usleep(70_000) }
+        }
+        return (["message": .string("Pressed \(name) \(count) time(s)"), "count": .int(count)], nil)
+    }
+
+    /// YQcontrol addition (vendor/VENDORED.md). Opens the app switcher, swipes every app away, the
+    /// app that asked and this runner last, and so ends the runner. Answers first, because nobody
+    /// is left to hear the answer afterwards.
+    private func clearApps() -> ([String: JSONValue]?, JSONRPCError?) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in closeEveryCard() }
+        return (["message": .string("Closing every app, then this runner")], nil)
+    }
+
+    private func closeEveryCard() {
+        let log = iCTRLUITests.logBuffer
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let size = springboard.frame.size
+        guard size.width > 0, size.height > 0 else { log.append("🧹 clear_apps: no screen size"); exit(0) }
+
+        func touch(_ name: String, _ stops: [(point: CGPoint, at: Double)]) {
+            guard let first = stops.first, let last = stops.last else { return }
+            let record = XCSynthesizedEventRecord(name: name)
+            let path = XCPointerEventPath(forTouchAt: first.point, offset: 0.0)
+            path.pressDown(atOffset: 0.0)
+            for stop in stops.dropFirst() { path.move(to: stop.point, atOffset: stop.at) }
+            path.liftUp(atOffset: last.at + 0.02)
+            record.add(path)
+            do { try record.synthesize() } catch { log.append("🧹 clear_apps: \(name) failed: \(error.localizedDescription)") }
+        }
+        /// Up from the bottom edge, then still for a moment: the gesture that opens the app switcher.
+        func openSwitcher() {
+            let x = size.width / 2
+            var stops = [(point: CGPoint(x: x, y: size.height - 2), at: 0.0)]
+            for step in 1...10 {
+                let share = CGFloat(step) / 10
+                stops.append((CGPoint(x: x, y: size.height - 2 - size.height * 0.42 * share), 0.045 * Double(step)))
+            }
+            stops.append((CGPoint(x: x, y: size.height * 0.575), 1.15))
+            touch("Open App Switcher", stops)
+            usleep(900_000)
+        }
+        struct Card { let bundle: String; let frame: CGRect }
+        func cards() -> [Card] {
+            var found: [Card] = []
+            _ = ObjCException.catching {
+                let query = springboard.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'card:'"))
+                for element in query.allElementsBoundByIndex {
+                    let parts = element.identifier.split(separator: ":")
+                    if parts.count > 1 { found.append(Card(bundle: String(parts[1]), frame: element.frame)) }
+                }
+            }
+            return found
+        }
+        func flickAway(_ x: CGFloat) {
+            touch("Close App", [(CGPoint(x: x, y: size.height * 0.52), 0), (CGPoint(x: x, y: size.height * 0.3), 0.07), (CGPoint(x: x, y: size.height * 0.04), 0.15)])
+            usleep(480_000)
+        }
+        /// 0 for ordinary apps, 1 for the app that asked, 2 for this runner.
+        func turn(_ card: Card) -> Int {
+            let bundle = card.bundle.lowercased()
+            if bundle.contains("xctrunner") { return 2 }
+            return bundle.contains("stardive") ? 1 : 0
+        }
+
+        _ = pressHome()
+        usleep(500_000)
+        openSwitcher()
+        if cards().isEmpty { openSwitcher() }
+        if cards().isEmpty {
+            // Not readable: flick what is in the middle, which is where the next card always slides.
+            log.append("🧹 clear_apps: no cards listed, closing by position")
+            for _ in 0..<20 { flickAway(size.width * 0.5) }
+        }
+        var closed = 0
+        var stuck = 0
+        while closed < 80, stuck < 6 {
+            let now = cards()
+            guard let next = now.map(turn).min() else { break }
+            let wanted = now.filter { turn($0) == next }
+            let reachable = wanted.filter { $0.frame.midX > size.width * 0.08 && $0.frame.midX < size.width * 0.92 }
+            guard let card = reachable.min(by: { abs($0.frame.midX - size.width / 2) < abs($1.frame.midX - size.width / 2) }) else {
+                // Older apps wait to the left: bring them into view.
+                touch("Older Apps", [(CGPoint(x: size.width * 0.25, y: size.height * 0.5), 0), (CGPoint(x: size.width * 0.8, y: size.height * 0.5), 0.25)])
+                usleep(500_000)
+                stuck += 1
+                continue
+            }
+            flickAway(card.frame.midX)
+            if cards().count < now.count { closed += 1; stuck = 0 } else { stuck += 1 }
+        }
+        log.append("🧹 clear_apps: closed \(closed), ending")
+        _ = pressHome()
+        exit(0)
     }
 
     private func doubleTap(_ cmd: ActionCommand) -> ([String: JSONValue]?, JSONRPCError?) {

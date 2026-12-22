@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): more actions.
+
 import StardiveProtocol
 
 /// Turns streamed model text into actions as soon as each line is complete.
@@ -29,7 +31,10 @@ public struct ActionLineParser: Sendable {
         return Self.actions(onLine: pending[...])
     }
 
-    private static let keywords = ["tap", "type", "enter", "swipe", "home", "open", "wait", "confirm", "say", "done"]
+    private static let keywords = [
+        "tap", "type", "enter", "swipe", "home", "open", "wait", "confirm", "say", "done",
+        "flick", "double", "hold", "drag", "back", "clear", "volume", "show", "link", "ask", "every", "close", "turn",
+    ]
 
     /// The actions on `line`: the pieces of a split line when there are two or more and every
     /// one parses, or else the line read as one action, or none.
@@ -73,7 +78,7 @@ public struct ActionLineParser: Sendable {
 
     private static func carriesText(_ action: Action) -> Bool {
         switch action {
-        case .type, .say, .open, .confirm, .done: true
+        case .type, .say, .open, .confirm, .done, .link, .ask, .repeatEvery: true
         default: false
         }
     }

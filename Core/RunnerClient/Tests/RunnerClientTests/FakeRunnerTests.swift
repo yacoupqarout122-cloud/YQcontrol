@@ -45,6 +45,50 @@ final class FakeRunnerTests: XCTestCase {
         XCTAssertEqual(runner.calls, expected)
     }
 
+    func testTheActionsYQcontrolAdded() async throws {
+        let runner = try await FakeRunner { call in
+            call.method == "device_info" ? .result(["point_width": 440, "point_height": 956]) : .result(["message": "ok"])
+        }
+        defer { runner.stop() }
+        let client = runner.client()
+        let actions: [Action] = [.doubleTap(element: 1), .hold(element: 1), .drag(fromX: 10, fromY: 20, toX: 30, toY: 40), .back, .clearText,
+                                 .volume(.down, steps: 3), .link(url: "https://example.com"), .flick(.up)]
+        for action in actions { try await client.perform(action, decidedFrom: calculator) }
+        XCTAssertEqual(runner.calls, [
+            .init("double_tap", ["x": 64, "y": 702, "settle": false]),
+            .init("long_press", ["x": 64, "y": 702, "duration": 1.2, "settle": false]),
+            .init("drag", ["from_x": 10, "from_y": 20, "to_x": 30, "to_y": 40, "duration": 0.6, "settle": false]),
+            .init("drag", ["from_x": 1, "from_y": 478, "to_x": 330, "to_y": 478, "duration": 0.25, "settle": false]),
+            .init("clear_text"),
+            .init("press_button", ["button": "volume_down", "count": 3]),
+            .init("open_url", ["url": "https://example.com"]),
+            .init("swipe", ["direction": "up", "x": 220, "y": .number(956 * 0.74), "distance": .number(956 * 0.48),
+                            "velocity": "normal", "settle": false]),
+        ])
+
+        // A loop flicks without having looked: the size then comes from the runner.
+        try await client.perform(.flick(.down), decidedFrom: Observation(jpeg: nil, width: 0, height: 0, elements: []))
+        XCTAssertEqual(runner.calls.suffix(2).map(\.method), ["device_info", "swipe"])
+        for panel in SystemPanel.allCases { try await client.perform(.show(panel), decidedFrom: calculator) }
+        XCTAssertEqual(runner.calls.suffix(3).map(\.method), ["drag", "drag", "drag"])
+        let closes = try await client.clearApps()
+        XCTAssertTrue(closes)
+    }
+
+    func testAnOlderICTRLIsReportedAsSuch() async throws {
+        let runner = try await FakeRunner { _ in .rpcError(code: -32601, message: "Method not found") }
+        defer { runner.stop() }
+        let client = runner.client()
+        let closes = try await client.clearApps()
+        XCTAssertFalse(closes)
+        do {
+            try await client.perform(.volume(.up, steps: 1), decidedFrom: calculator)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? RunnerError, .outdated("the volume buttons"))
+        }
+    }
+
     func testStoppingSendsTheRunnersOwnStopCommand() async throws {
         let runner = try await FakeRunner { _ in .result(["stopping": true]) }
         defer { runner.stop() }

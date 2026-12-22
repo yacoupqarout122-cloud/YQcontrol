@@ -9,12 +9,14 @@ final class SpokenCommandTests: XCTestCase {
         for task in ["open Maps", "go home", "stop the timer", "continue the video"] { XCTAssertFalse(SpokenCommand.isRemark(task), task) }
     }
 
-    func testClearCommandsEndSoonAndHangingSentencesLate() {
-        XCTAssertEqual(SpokenCommand.silence(after: "stop"), 0.45)
-        XCTAssertEqual(SpokenCommand.silence(after: "Scroll down"), 0.45)
-        XCTAssertEqual(SpokenCommand.silence(after: "open Camera", isComplete: { $0 == "open Camera" }), 0.45)
-        XCTAssertEqual(SpokenCommand.silence(after: "find coffee near me"), 0.9)
-        XCTAssertEqual(SpokenCommand.silence(after: "open Maps and"), 1.5)
-        XCTAssertEqual(SpokenCommand.silence(after: "text mom saying"), 1.5)
+    func testOnlyStopEndsAtOnceAndSentencesAreHeardToTheEnd() {
+        for stop in ["stop", "No, stop", "\u{0648}\u{0642}\u{0641}"] { XCTAssertEqual(SpokenCommand.silence(after: stop), 0.4, stop) }
+        XCTAssertEqual(SpokenCommand.silence(after: "Scroll down"), 1)
+        XCTAssertEqual(SpokenCommand.silence(after: "open Camera", isComplete: { $0 == "open Camera" }), 1)
+        XCTAssertEqual(SpokenCommand.silence(after: "find coffee near me"), 1.5)
+        XCTAssertEqual(SpokenCommand.silence(after: "open Maps and"), 2.4)
+        XCTAssertEqual(SpokenCommand.silence(after: "text mom saying"), 2.4)
+        XCTAssertEqual(SpokenCommand.silence(after: "find coffee near me", patience: 2), 3)
+        XCTAssertEqual(SpokenCommand.silence(after: "stop", patience: 2), 0.4, "a stop never waits")
     }
 }

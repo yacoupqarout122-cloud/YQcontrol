@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): an iCTRL that is too old.
+
 import Foundation
 
 /// What can go wrong talking to the iCTRL runner.
@@ -28,6 +30,8 @@ public enum RunnerError: Error, Equatable, LocalizedError {
     case phoneLocked
     /// `Action.tap(element:)` named a number the observation does not list.
     case unknownElement(Int, listed: Int)
+    /// This iCTRL doesn't know a method YQcontrol added.
+    case outdated(String)
     /// The action is the agent loop's to handle, not the phone's (`confirm`, `say`, `done`).
     case notAPhoneAction(String)
 
@@ -55,6 +59,8 @@ public enum RunnerError: Error, Equatable, LocalizedError {
             "The phone is locked, so no app can be opened until it is unlocked."
         case .unknownElement(let index, let listed):
             "There is no element \(index) on screen; the last look listed \(listed)."
+        case .outdated(let what):
+            "The iCTRL on this iPhone is too old for \(what). Install the new one."
         case .notAPhoneAction(let action):
             "\(action) is handled by the agent loop, not performed on the phone."
         }

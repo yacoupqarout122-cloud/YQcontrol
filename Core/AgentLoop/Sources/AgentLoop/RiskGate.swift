@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): Arabic words, and links that call or message.
+
 import StardiveProtocol
 
 /// The deterministic check, outside the model, for actions that send, post, pay, buy or delete.
@@ -26,7 +28,7 @@ enum RiskGate {
     /// What is about to happen, when `action` needs a countdown; nil when it does not.
     static func risk(of action: Action, in observation: Observation) -> String? {
         switch action {
-        case .tap, .tapPoint:
+        case .tap, .tapPoint, .doubleTap, .hold:
             guard let target = observation.target(of: action), !isNeverRisky(target),
                   let point = observation.point(of: action),
                   let risky = observation.elements(atX: point.x, y: point.y).first(where: { element in
@@ -37,6 +39,11 @@ enum RiskGate {
             return "Tap \(risky.label.isEmpty ? risky.identifier : risky.label)"
         case .enter:
             return commitsOnReturn(observation) ? "Send with the Return key" : nil
+        case .link(let url):
+            // A web page only opens. Any other link can call, message or do something in an app, and
+            // a very long one can carry off what is on the screen.
+            let isWebPage = ["http://", "https://"].contains { url.lowercased().hasPrefix($0) }
+            return isWebPage && url.count <= 120 ? nil : "Open \(url.prefix(60))"
         default:
             return nil
         }
@@ -49,14 +56,19 @@ enum RiskGate {
         ["send"], ["resend"], ["post"], ["repost"], ["reply"], ["tweet"], ["retweet"], ["publish"], ["submit"],
         ["pay"], ["buy"], ["purchase"], ["subscribe"], ["donate"], ["checkout"], ["transfer"], ["confirm"],
         ["place", "order"], ["order", "now"], ["complete", "order"],
+        ["ارسال"], ["ارسل"], ["نشر"], ["انشر"], ["رد"], ["ادفع"], ["دفع"], ["شراء"], ["اشتر"], ["اشتري"], ["اشتراك"], ["اشترك"],
+        ["تاكيد"], ["اكد"], ["تحويل"], ["تبرع"], ["اطلب", "الان"],
     ]
 
     /// Words that name destroying something.
-    private static let deleting: [[String]] = [["delete"], ["remove"], ["erase"], ["trash"]]
+    private static let deleting: [[String]] = [
+        ["delete"], ["remove"], ["erase"], ["trash"], ["حذف"], ["احذف"], ["ازاله"], ["مسح"], ["امسح"],
+    ]
 
     /// Words in a text field's name that mark it as a message or comment box.
     private static let messaging: [[String]] = [
         ["message"], ["imessage"], ["reply"], ["comment"], ["chat"], ["send"], ["post"], ["tweet"],
+        ["رساله"], ["مراسله"], ["رد"], ["تعليق"], ["دردشه"],
     ]
 
     private static func isNeverRisky(_ element: ScreenElement) -> Bool {
@@ -102,6 +114,13 @@ enum RiskGate {
             previousWasLowercase = character.isLowercase
         }
         if !current.isEmpty { words.append(current) }
-        return words
+        return words.map(withoutArticle)
+    }
+
+    /// Arabic writes "the" onto the word: "الإرسال" is "ارسال" here, as `SpokenText` spells it.
+    private static func withoutArticle(_ word: String) -> String {
+        guard !word.utf8.allSatisfy({ $0 < 0x80 }) else { return word }
+        let folded = SpokenText.folded(word)
+        return folded.hasPrefix("ال") && folded.count > 4 ? String(folded.dropFirst(2)) : folded
     }
 }
