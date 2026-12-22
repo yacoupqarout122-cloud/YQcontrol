@@ -8,6 +8,7 @@ import Foundation
 import RunnerClient
 import SonioxSpeech
 import StardiveProtocol
+import UIKit
 
 /// One voice session: microphone and speech in, actions on the phone, Dynamic Island out.
 @MainActor
@@ -52,6 +53,15 @@ final class SessionController: ObservableObject {
     @Published private(set) var utterances: [String] = []
     @Published private(set) var problem = ""
     @Published private(set) var level: Float = 0
+
+    /// Whether iCTRL is running, as of the last `refreshHelper()`.
+    @Published private(set) var helperIsRunning = false
+
+    /// The setting "Turn off iCTRL when I stop".
+    static let turnsOffHelperKey = "turnsOffHelper"
+    private var turnsOffHelper: Bool { UserDefaults.standard.object(forKey: Self.turnsOffHelperKey) as? Bool ?? true }
+    /// What the user asked for when iCTRL had to be opened first: a typed command, or nil to talk.
+    private var asked: (command: String?, at: Date)?
 
     private let mic = MicCapture()
     private var appleSpeech: SpeechPipeline?
@@ -118,6 +128,7 @@ final class SessionController: ObservableObject {
             if inBackground, !island.isShowing {
                 throw Failure.needsApp("iOS didn't allow the Dynamic Island. Turn on Live Activities for YQcontrol in Settings. \(island.lastError)")
             }
+            if inBackground { try await waitForHelper() }
             try Task.checkCancellation()
             let phone = try await connectRunner()
             try Task.checkCancellation()
@@ -143,6 +154,7 @@ final class SessionController: ObservableObject {
         } catch {
             if !startup.isCancelled { problem = describe(error) }
             await teardown()
+            if startup.isCancelled, turnsOffHelper { _ = await storedRunner()?.stopServer() }
             await island.end()
             label = "Idle"
             return
@@ -165,16 +177,55 @@ final class SessionController: ObservableObject {
     }
 
     /// Carries out a typed command. Without a running session it starts one that doesn't listen.
-    func send(typed text: String) async {
+    /// False when it couldn't.
+    func send(typed text: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if !isRunning { await start(listening: false) }
+        guard !text.isEmpty else { return false }
+        guard isRunning else { return await begin(typed: text) }
         await inject(utterance: text)
+        return true
+    }
+
+    /// Starts a session from the app's own screen: to talk, or to carry out `command`. When iCTRL
+    /// isn't running it is opened first, and opens this app again once it is ready.
+    @discardableResult
+    func begin(typed command: String? = nil) async -> Bool {
+        guard canConfigure else { return false }
+        problem = ""
+        guard await !RunnerProbe.isRunning() else { return await startHere(command) }
+        asked = (command, .now)
+        if await UIApplication.shared.open(HelperLink.open) { return true }
+        asked = nil
+        problem = "iCTRL couldn't be opened. Is iCTRLUITests-Runner still on this iPhone?"
+        return false
+    }
+
+    /// iCTRL has started and opened this app again. A link nobody here asked for does nothing.
+    func helperOpened(_ url: URL) async {
+        guard let asked, HelperLink.isReturn(url), Date.now.timeIntervalSince(asked.at) < 120 else { return }
+        self.asked = nil
+        // Recording and the Dynamic Island can only start once the app is fully in front.
+        for _ in 0..<30 where UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard await RunnerProbe.isRunning() else {
+            problem = "iCTRL didn't start. Open iCTRLUITests-Runner yourself, then try again."
+            return
+        }
+        _ = await startHere(asked.command)
+    }
+
+    private func startHere(_ command: String?) async -> Bool {
+        await start(listening: command == nil)
+        guard isRunning else { return false }
+        if let command { await inject(utterance: command) }
+        return true
     }
 
     /// Starts a session for a shortcut or Siri, without opening the app, and carries out
     /// `command` if one was typed. Throws what went wrong, in words Siri can read out.
     func startFromShortcut(typed command: String? = nil) async throws {
+        for _ in 0..<80 where isStopping { try await Task.sleep(for: .milliseconds(100)) }
         if isStarting {
             guard command != nil else { return }
             throw Failure.needsApp("YQcontrol is still starting. Try again in a moment.")
@@ -187,11 +238,40 @@ final class SessionController: ObservableObject {
         guard AVAudioApplication.shared.recordPermission == .granted, SecretStore.get(.runner) != nil else {
             throw Failure.needsApp("Open YQcontrol and tap Talk once first, to allow the microphone and the helper.")
         }
-        guard await RunnerProbe.isRunning() else {
-            throw Failure.needsApp("The helper isn't running. Open iCTRLUITests-Runner, then try again.")
-        }
         await start(listening: listening, inBackground: true)
         if !isRunning { throw Failure.needsApp(problem.isEmpty ? "YQcontrol couldn't start." : problem) }
+    }
+
+    /// Waits for iCTRL, which the shortcut has only just opened. A shortcut gets about 30 seconds.
+    private func waitForHelper() async throws {
+        if await RunnerProbe.isRunning() { return }
+        show(.thinking, "Starting", heard: "Waiting for iCTRL.")
+        let deadline = Date.now.addingTimeInterval(20)
+        while Date.now < deadline {
+            try await Task.sleep(for: .milliseconds(400))
+            guard await RunnerProbe.isRunning() else { continue }
+            // It answers a moment before it has moved to the background.
+            try await Task.sleep(for: .seconds(1))
+            return
+        }
+        throw Failure.needsApp("iCTRL didn't start. If it asked for your passcode, try again. If the iPhone was restarted, run Setup.cmd on the PC first.")
+    }
+
+    func refreshHelper() async { helperIsRunning = await RunnerProbe.isRunning() }
+
+    /// Turns iCTRL off, after ending the session if there is one.
+    func turnOffHelper() async {
+        await stop()
+        guard canConfigure else { return }
+        isStopping = true
+        defer { isStopping = false }
+        problem = ""
+        if await RunnerProbe.isRunning(), await storedRunner()?.stopServer() != true { reportHelperStillOn() }
+        await refreshHelper()
+    }
+
+    private func reportHelperStillOn() {
+        problem = "iCTRL is still on. Hold both volume buttons to turn it off."
     }
 
     func stop() async {
@@ -202,12 +282,27 @@ final class SessionController: ObservableObject {
         }
         guard isRunning else { return }
         isStopping = true
-        defer { isStopping = false }
+        let time = UIApplication.shared.beginBackgroundTask(withName: "Stopping")
+        defer {
+            isStopping = false
+            UIApplication.shared.endBackgroundTask(time)
+        }
         isRunning = false
+        var helperIsOff = true
+        if turnsOffHelper, let phone {
+            // Before the microphone stops: without it, iOS would suspend the app halfway.
+            inputMonitor?.stop()
+            inputMonitor = nil
+            await loop?.stop()
+            show(.thinking, "Stopping", heard: "Turning off iCTRL.")
+            helperIsOff = await phone.stopServer()
+        }
         await teardown()
         level = 0
         label = "Idle"
         await island.end()
+        if !helperIsOff { reportHelperStillOn() }
+        await refreshHelper()
     }
 
     private func teardown() async {
@@ -293,11 +388,16 @@ final class SessionController: ObservableObject {
         }
     }
 
+    /// The on-phone runner with the stored pairing; nil before the first one.
+    private func storedRunner() -> RunnerClient? {
+        guard let stored = SecretStore.get(.runner),
+              let credentials = try? JSONDecoder().decode(RunnerCredentials.self, from: Data(stored.utf8)) else { return nil }
+        return RunnerClient(credentials: credentials)
+    }
+
     /// Uses the stored pairing with the on-phone runner, or asks the user to approve a new one.
     private func connectRunner() async throws -> RunnerClient {
-        if let stored = SecretStore.get(.runner),
-           let credentials = try? JSONDecoder().decode(RunnerCredentials.self, from: Data(stored.utf8)) {
-            let client = RunnerClient(credentials: credentials)
+        if let client = storedRunner() {
             do {
                 _ = try await client.call("device_info")
                 return client
@@ -402,7 +502,7 @@ final class SessionController: ObservableObject {
     // MARK: - Events
 
     private func receive(_ event: SpeechEvent, from loop: AgentLoop) async {
-        guard self.loop === loop else { return }
+        guard self.loop === loop, !isStopping else { return }
         switch event {
         case .partial(let text):
             if phase == .listening, label != "Paused" { show(.listening, "Listening", heard: text) }
@@ -457,7 +557,7 @@ final class SessionController: ObservableObject {
     }
 
     private func apply(_ status: AgentStatus) {
-        guard inputMonitor?.paused != true else { return }
+        guard inputMonitor?.paused != true, !isStopping else { return }
         let phase = Phase(rawValue: status.phase.rawValue) ?? .listening
         let detail = status.detail.isEmpty ? (utterances.last ?? "") : status.detail
         let label = !listens && status.label == "Listening" ? "Ready" : status.label

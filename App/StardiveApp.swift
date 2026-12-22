@@ -1,6 +1,7 @@
 // Modified for YQcontrol (2026): starts from a shortcut without opening the app.
 
 import AppIntents
+import RunnerClient
 import SwiftUI
 
 @main
@@ -18,6 +19,7 @@ struct StardiveApp: App {
             ContentView()
                 .environmentObject(session)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in Task { await session.helperOpened(url) } }
         }
     }
 }
@@ -64,6 +66,21 @@ struct TypeCommandIntent: AudioRecordingIntent, LiveActivityIntent {
     }
 }
 
+/// Ends the session and turns iCTRL off, which removes iOS's "Automation Running" message.
+struct TurnOffIntent: AppIntent {
+    static var title: LocalizedStringResource = "Turn Off YQcontrol"
+    static var description = IntentDescription("Stops YQcontrol and iCTRL, without opening the app.")
+    static var supportedModes: IntentModes { .background }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let session = SessionController.shared
+        await session.turnOffHelper()
+        if session.helperIsRunning { throw ShortcutProblem(text: session.problem) }
+        return .result()
+    }
+}
+
 /// Lets a shortcut open the helper only when it needs to.
 struct HelperIsRunningIntent: AppIntent {
     static var title: LocalizedStringResource = "Is the Helper Running"
@@ -81,16 +98,18 @@ struct ShortcutProblem: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource { "\(text)" }
 }
 
-/// Asks the helper on this phone whether it is there. `/whoami` needs no pairing.
+/// Asks the helper on this phone whether it is there.
 enum RunnerProbe {
-    static func isRunning() async -> Bool {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.connectionProxyDictionary = [:]
-        configuration.timeoutIntervalForRequest = 3
-        guard let url = URL(string: "http://127.0.0.1:8200/whoami"),
-              let (_, response) = try? await URLSession(configuration: configuration).data(from: url) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 200
-    }
+    private static let client = RunnerClient(credentials: nil)
+
+    static func isRunning() async -> Bool { await client.isRunning() }
+}
+
+/// The links between this app and iCTRL. iCTRL opens `callback`, with its status added, once it is ready.
+enum HelperLink {
+    static let open = URL(string: "ictrl://start?callback=yqcontrol://ready")!
+
+    static func isReturn(_ url: URL) -> Bool { url.scheme == "yqcontrol" && url.host() == "ready" }
 }
 
 struct StardiveShortcuts: AppShortcutsProvider {
@@ -106,6 +125,12 @@ struct StardiveShortcuts: AppShortcutsProvider {
             phrases: ["Type to \(.applicationName)"],
             shortTitle: "Type to YQcontrol",
             systemImageName: "keyboard"
+        )
+        AppShortcut(
+            intent: TurnOffIntent(),
+            phrases: ["Turn off \(.applicationName)", "Stop \(.applicationName)"],
+            shortTitle: "Turn Off YQcontrol",
+            systemImageName: "stop.circle"
         )
     }
 }

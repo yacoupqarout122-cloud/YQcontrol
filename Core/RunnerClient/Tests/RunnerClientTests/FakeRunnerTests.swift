@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): stopping the runner.
+
 import XCTest
 import StardiveProtocol
 @testable import RunnerClient
@@ -41,6 +43,20 @@ final class FakeRunnerTests: XCTestCase {
             .init("home"),
         ]
         XCTAssertEqual(runner.calls, expected)
+    }
+
+    func testStoppingSendsTheRunnersOwnStopCommand() async throws {
+        let runner = try await FakeRunner { _ in .result(["stopping": true]) }
+        defer { runner.stop() }
+        _ = await runner.client().stopServer()
+        XCTAssertEqual(runner.calls, [.init("config", ["stop_server": true])])
+    }
+
+    func testStoppingARunnerThatIsNotThereSucceedsAtOnce() async throws {
+        let client = RunnerClient(port: 1, credentials: RunnerCredentials(key: FakeRunner.key, clientName: "test"))
+        let running = await client.isRunning(), stopped = await client.stopServer()
+        XCTAssertFalse(running)
+        XCTAssertTrue(stopped)
     }
 
     func testSeveralTapsGoInOneRunnerCall() async throws {

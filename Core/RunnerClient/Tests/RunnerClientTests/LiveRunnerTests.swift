@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): stopping a real runner.
+
 import XCTest
 import StardiveProtocol
 @testable import RunnerClient
@@ -6,6 +8,20 @@ import StardiveProtocol
 /// the Python client cached in ~/.ictrl/token.json. Runs only with STARDIVE_LIVE=1. It reads the
 /// screen, opens Calculator, taps 7 there and always finishes by going home.
 final class LiveRunnerTests: XCTestCase {
+    /// Against a real runner started with ICTRL_ALLOW_AUTH_ONCE=1. Runs only with YQCONTROL_LIVE_STOP=1.
+    func testStopServerEndsARealRunner() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["YQCONTROL_LIVE_STOP"] == "1", "needs a runner on this Mac")
+        let client = RunnerClient(credentials: nil)
+        let before = await client.isRunning()
+        XCTAssertTrue(before)
+        _ = try await client.pair(clientName: "YQcontrol test")
+        _ = try await client.call("device_info")
+        let stopped = await client.stopServer()
+        XCTAssertTrue(stopped)
+        let after = await client.isRunning()
+        XCTAssertFalse(after)
+    }
+
     func testCalculatorRoundTrip() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["STARDIVE_LIVE"] == "1", "set STARDIVE_LIVE=1 to drive the phone")
         let client = RunnerClient(credentials: try await storedCredentials())

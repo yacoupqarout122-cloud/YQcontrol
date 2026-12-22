@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var showingSettings = false
     @State private var typed = ""
     @FocusState private var typing: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 24) {
@@ -85,7 +86,7 @@ struct ContentView: View {
 
             Button {
                 Task {
-                    if session.isRunning || session.isStarting { await session.stop() } else { await session.start() }
+                    if session.isRunning || session.isStarting { await session.stop() } else { await session.begin() }
                 }
             } label: {
                 Label(buttonTitle, systemImage: session.isRunning || session.isStarting ? "stop.fill" : "waveform")
@@ -98,7 +99,16 @@ struct ContentView: View {
             .disabled(session.isStopping)
             .accessibilityIdentifier("talk-button")
             .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+
+            if session.helperIsRunning, session.canConfigure {
+                Button("Turn off iCTRL", systemImage: "power") { Task { await session.turnOffHelper() } }
+                    .font(.subheadline)
+                    .accessibilityIdentifier("turn-off-helper")
+            }
+        }
+        .padding(.bottom, 24)
+        .task(id: "\(scenePhase) \(session.isRunning)") {
+            if scenePhase == .active { await session.refreshHelper() }
         }
         .accessibilityHidden(showingSettings)
         .sheet(isPresented: $showingSettings) {
@@ -118,8 +128,7 @@ struct ContentView: View {
         typing = false
         typed = ""
         Task {
-            await session.send(typed: text)
-            if !session.isRunning, typed.isEmpty { typed = text }
+            if await !session.send(typed: text), typed.isEmpty { typed = text }
         }
     }
 

@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): asks whether the runner is there, and stops it.
+
 import Foundation
 
 /// A client for the iCTRL runner: the XCUITest process on the phone that reads the screen and
@@ -73,6 +75,25 @@ public actor RunnerClient {
         nextRequestID += 1
         return try await Self.exchange(request, credentials: credentials, session: session,
                                        baseURL: baseURL, address: address, timeout: timeout)
+    }
+
+    /// Whether a runner answers here. Needs no pairing.
+    public func isRunning() async -> Bool {
+        guard let url = baseURL?.appendingPathComponent("whoami") else { return false }
+        guard let (_, response) = try? await session.data(for: URLRequest(url: url, timeoutInterval: 2)) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    /// Ends the runner, and with it iOS's "Automation Running" message. The pairing stays valid.
+    /// The runner replies first and stops about a second later, so this waits up to five seconds
+    /// for it to be gone. True once it is.
+    public func stopServer() async -> Bool {
+        _ = try? await call("config", ["stop_server": true], timeout: 5)
+        for _ in 0..<20 {
+            if await !isRunning() { return true }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return false
     }
 
     /// The application frame in points, falling back to the last size or device_info.

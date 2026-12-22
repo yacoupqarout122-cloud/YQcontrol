@@ -20,6 +20,7 @@ jobs:
         run: |
           swift test --package-path Core/AgentLoop
           swift test --package-path Core/SonioxSpeech
+          swift test --package-path Core/RunnerClient
       - name: Build the app, unsigned
         run: |
           set -o pipefail
@@ -71,3 +72,41 @@ jobs:
           pid=$(xcrun simctl launch "$id" com.example.stardive | awk '{print $2}')
           sleep 15
           ps -p "$pid" && echo "The app is still running after 15 seconds."
+  # Runs the real helper on a simulated iPhone and turns it off the way the Stop button does.
+  helper:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start iCTRL on a simulated iPhone, then stop it
+        run: |
+          brew install xcodegen
+          pip3 install --break-system-packages -q pyyaml
+          cd vendor/iCTRL
+          # Only the helper: its companion app needs a large library this test doesn't use.
+          python3 - <<'PY'
+          import yaml
+          p = yaml.safe_load(open('project.yml'))
+          del p['targets']['iCTRL']
+          t = p['targets']['iCTRLUITests']; t.pop('dependencies'); t.pop('postBuildScripts')
+          p['schemes'] = {'helper': {'build': {'targets': {'iCTRLUITests': ['test']}}, 'test': {'targets': ['iCTRLUITests']}}}
+          yaml.safe_dump(p, open('helper.yml', 'w'))
+          PY
+          ./Scripts/stamp-build.sh || true
+          xcodegen generate --spec helper.yml
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for r in sorted(d) if 'iOS-27' in r for x in d[r] if x['name'].startswith('iPhone')][-1])")
+          TEST_RUNNER_ICTRL_ALLOW_AUTH_ONCE=1 xcodebuild test -project iCTRL.xcodeproj -scheme helper -destination "id=$id" \
+            -only-testing:iCTRLUITests -derivedDataPath /tmp/helper > /tmp/helper.log 2>&1 &
+          job=$!
+          for _ in $(seq 240); do
+            curl -fsS -m 2 http://127.0.0.1:8200/whoami && break
+            kill -0 $job 2>/dev/null || { grep -E "error:|failed|FAILED" /tmp/helper.log | head -30; tail -40 /tmp/helper.log; exit 1; }
+            sleep 5
+          done
+          echo; cd ../..
+          YQCONTROL_LIVE_STOP=1 swift test --package-path Core/RunnerClient --filter testStopServerEndsARealRunner
+          for _ in $(seq 60); do kill -0 $job 2>/dev/null || { echo "The helper's test session has ended."; break; }; sleep 1; done
+          grep -E "Test Case|TEST|Executed" /tmp/helper.log | tail -8

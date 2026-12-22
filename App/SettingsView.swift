@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: SessionController
     @State private var showingCountdownWarning = false
+    @AppStorage(SessionController.turnsOffHelperKey) private var turnsOffHelper = true
     @AppStorage(MicCapture.clearVoiceKey) private var clearVoice = true
 
     var body: some View {
@@ -34,6 +35,15 @@ struct SettingsView: View {
                     Text("Microphone")
                 } footer: {
                     Text("Removes background noise and the phone’s own sound. Turn it off if YQcontrol hears you worse with it.")
+                }
+
+                Section {
+                    Toggle("Turn off iCTRL when I stop", isOn: $turnsOffHelper)
+                        .accessibilityIdentifier("turns-off-helper")
+                } header: {
+                    Text("iCTRL")
+                } footer: {
+                    Text("Removes the “Automation Running” message when you are done. iCTRL opens again for a moment the next time you start.")
                 }
 
                 Section {
