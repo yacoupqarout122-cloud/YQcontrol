@@ -73,14 +73,14 @@ def wer(a, b):
     return d[-1] / max(1, len(a))
 for p in sorted(glob.glob("out/*.wav")):
     n = os.path.basename(p)[:-4]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", p, "-af", "loudnorm=I=-16:TP=-1.5", "-ac", "1", "-ar", "44100", "-b:a", "80k", f"out/{n}.mp3"], check=True)
+    b = base64.b64encode(open(f"out/{n}.mp3", "rb").read()).decode()
+    for i in range(0, len(b), 50000): print("SOUND", n, i // 50000, b[i:i+50000], flush=True)
     try:
         x, _ = librosa.load(p, sr=16000); ar = "-ar" in n
         q = dnsmos.run(np.clip(x, -1, 1), 16000)
         f0 = librosa.yin(x, fmin=65, fmax=400, sr=16000); rms = librosa.feature.rms(y=x, frame_length=2048)[0]; k = min(len(f0), len(rms)); v = f0[:k][rms[:k] > rms.max()*.2]
-        text = " ".join(s.text.strip() for s in w.transcribe(p, language="ar" if ar else "en", beam_size=3)[0])
+        text = " ".join(s.text.strip() for s in w.transcribe(x, language="ar" if ar else "en", beam_size=3)[0])
         ref = " ".join(AR if ar else EN)
         print(f"SCORE {n} wer={wer(fold(ref), fold(text)):.2f} mos={q['ovrl_mos']:.2f} sig={q['sig_mos']:.2f} f0={np.median(v):.0f} spread={np.std(12*np.log2(v/np.median(v))):.1f} | {text}", flush=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", p, "-af", "loudnorm=I=-16:TP=-1.5", "-ac", "1", "-ar", "44100", "-b:a", "80k", f"out/{n}.mp3"], check=True)
-        b = base64.b64encode(open(f"out/{n}.mp3", "rb").read()).decode()
-        for i in range(0, len(b), 50000): print("SOUND", n, i // 50000, b[i:i+50000], flush=True)
     except Exception: print("FAILED", n); traceback.print_exc()
