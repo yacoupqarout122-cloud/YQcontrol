@@ -41,10 +41,13 @@ enum PieceReader {
             let kings = (0..<64).filter { chosen[$0] == king }
             if kings.count != 1 {
                 func gain(_ cell: Int) -> Float { likely[cell][king] - likely[cell][best(cell, without: king)] }
-                let place = (0..<64).max { gain($0) < gain($1) }!
-                for cell in kings where cell != place { chosen[cell] = best(cell, without: king) }
-                // Where nothing looks like a king there is none, such as on a board that is being set up.
-                if !kings.isEmpty || gain(place) > -9 { chosen[place] = king }
+                // A king that wasn't recognised is one of the other pieces; an empty square doesn't become one,
+                // such as on a board that is being set up.
+                let candidates = kings.isEmpty ? (0..<64).filter { chosen[$0] != 0 && gain($0) > -12 } : kings
+                if let place = candidates.max(by: { gain($0) < gain($1) }) {
+                    for cell in kings where cell != place { chosen[cell] = best(cell, without: king) }
+                    chosen[place] = king
+                }
             }
             let pawns = (0..<64).filter { chosen[$0] == first }
             if pawns.count > 8 {

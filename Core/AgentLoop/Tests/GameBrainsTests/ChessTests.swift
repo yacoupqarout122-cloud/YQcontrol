@@ -154,6 +154,23 @@ final class ChessTests: XCTestCase {
         XCTAssertEqual(GridVision.onLines(told, in: plain), told)
     }
 
+    /// An empty board has no pieces, not even the two kings that every game has.
+    func testMakesUpNoPieces() throws {
+        for (light, dark) in [((235, 237, 209), (120, 148, 87)), ((240, 217, 181), (181, 136, 99)), ((255, 255, 255), (136, 119, 183))] {
+            var rgb = [UInt8](repeating: 40, count: 440 * 956 * 3)
+            for y in 0..<440 {
+                for x in 0..<440 {
+                    let tone = (x / 55 + y / 55) % 2 == 0 ? light : dark, i = ((y + 230) * 440 + x) * 3
+                    (rgb[i], rgb[i + 1], rgb[i + 2]) = (UInt8(tone.0), UInt8(tone.1), UInt8(tone.2))
+                }
+            }
+            let image = try XCTUnwrap(BoardImage(width: 440, height: 956, rgb: rgb)), frame = try XCTUnwrap(ChessVision.findBoard(in: image))
+            let seen = ChessVision.read(image, frame)
+            XCTAssertEqual(seen.pieces.compactMap { $0 }, [])
+            XCTAssertNil(seen.position(flipped: false, me: .white))
+        }
+    }
+
     func testSeesNoBoardWhereThereIsNone() {
         var random = Seeded(seed: 3)
         let noise = BoardImage(width: 440, height: 956, rgb: (0..<(440 * 956 * 3)).map { _ in UInt8.random(in: 0...255, using: &random) })!
