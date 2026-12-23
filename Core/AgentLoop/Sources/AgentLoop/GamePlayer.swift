@@ -117,7 +117,8 @@ struct GamePlayer: Sendable {
 
     /// Works out the game on the screen: from a game played before, its start, what stands on the squares,
     /// or a FEN from the AI. `isSure` is false when the picture doesn't tell whose turn it is.
-    static func recognise(_ seen: BoardReading, asWhite: Bool?, position: String, before: ChessGame?) -> (game: ChessGame, isSure: Bool)? {
+    /// `flipped` is set when it was found out that black sits at the bottom, or that it doesn't.
+    static func recognise(_ seen: BoardReading, asWhite: Bool?, position: String, before: ChessGame?, flipped turned: Bool? = nil) -> (game: ChessGame, isSure: Bool)? {
         let sides = seen.sides
         if var game = before, asWhite == nil || asWhite == (game.me == .white) {
             let standing = zip(0..<64, seen.pieces).filter { $0.1 != nil && game.now.board[BoardReading.square(at: $0.0, flipped: game.flipped)] == $0.1 }.count
@@ -137,7 +138,7 @@ struct GamePlayer: Sendable {
                 return (game, true)
             }
         }
-        let flipped = seen.isFlipped ?? before?.flipped ?? (asWhite == false)
+        let flipped = turned ?? seen.isFlipped ?? before?.flipped ?? (asWhite == false)
         if let (known, isSure) = seen.position(flipped: flipped, me: side(flipped)) {
             return (ChessGame(start: known, now: known, me: side(flipped), flipped: flipped), isSure)
         }
@@ -163,7 +164,7 @@ struct GamePlayer: Sendable {
             return .handedBack("no chess board can be seen; go to the board first, and close anything that covers it")
         }
         var seen = ChessVision.read(current.image, frame)
-        var asWhite = asWhite
+        var asWhite = asWhite, turned: Bool?
 
         /// Looks until `wanted` accepts what is on the board, or something else has settled there, or
         /// `seconds` have passed.
@@ -204,7 +205,7 @@ struct GamePlayer: Sendable {
             for _ in 0..<6 {
                 if ChessVision.isThere(frame, in: current.image) || ChessVision.findBoard(in: current.image).map({ frame = $0 }) != nil {
                     seen = ChessVision.read(current.image, frame)
-                    if last?.pieces == seen.pieces, let found = Self.recognise(seen, asWhite: asWhite, position: position, before: old) { return found }
+                    if last?.pieces == seen.pieces, let found = Self.recognise(seen, asWhite: asWhite, position: position, before: old, flipped: turned) { return found }
                     last = seen
                 }
                 try await clock.sleep(seconds: 0.4)
@@ -276,7 +277,13 @@ struct GamePlayer: Sendable {
                         continue
                     }
                     if result == .nothing {
-                        failures += 1
+                        if turned == nil, seen.isFlipped == nil {
+                            // Few pieces are left, and perhaps I took the wrong side for the bottom one.
+                            turned = !game.flipped
+                            asWhite = game.flipped
+                        } else {
+                            failures += 1
+                        }
                         if failures >= 2 {
                             return .handedBack("the board shows \(game.now.fen) and doesn't take the move \(move); look at the screen: the game may be over, "
                                 + "need a button pressed first, or it may be the other side's turn")
@@ -322,6 +329,7 @@ struct GamePlayer: Sendable {
                     return .handedBack("the board can't be followed any more. I see \(seen.placement(flipped: game.flipped)) as the board of a FEN")
                 }
                 (game, isSure) = anew
+                if turned == nil, seen.isFlipped == nil { turned = old.flipped }
                 if game.now.board == old.now.board, game.me == old.me, game.now.toMove == old.now.toMove { game = old }
                 await keep(game)
             }

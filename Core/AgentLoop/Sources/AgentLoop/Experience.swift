@@ -19,11 +19,6 @@ public protocol AgentMemory: Sendable {
     func keep(_ control: GameControl, width: Double, height: Double, about name: String, app: String) async
 }
 
-public extension AgentMemory {
-    func gameControls(_ name: String, app: String, width: Double, height: Double) async -> [GameControl] { [] }
-    func keep(_ control: GameControl, width: Double, height: Double, about name: String, app: String) async {}
-}
-
 /// A task that has ended, as far as memory is concerned.
 public struct FinishedTask: Sendable, Equatable {
     public struct Step: Sendable, Equatable {

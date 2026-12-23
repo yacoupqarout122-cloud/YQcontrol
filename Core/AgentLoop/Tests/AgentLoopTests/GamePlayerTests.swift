@@ -275,6 +275,7 @@ final class GamePlayerTests: XCTestCase {
             ("black, the other side to move", middle, .black, .play(.chess(asWhite: nil, position: "")), 2, true),
             ("black, nothing marked, a slow opponent", middle, .black, .play(.chess(asWhite: nil, position: "")), 30, false),
             ("black, an ending", end, .black, .play(.chess(asWhite: nil, position: "")), 2, false),
+            ("black, three pieces left, and nobody says which side", "8/8/8/8/5K2/8/p7/7k b - - 0 60", .black, .play(.chess(asWhite: nil, position: "")), 2, false),
             ("black, and the AI says white", end, .black, .play(.chess(asWhite: true, position: "")), 2, true),
             ("white, and the AI says black and tells nonsense", middle, .white, .play(.chess(asWhite: false, position: "8/8/4k3/8/8/8/4K3/8 w - - 0 1")), 2, true),
         ]

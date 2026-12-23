@@ -11,15 +11,22 @@ extension BoardReading {
         return flipped ? row * 8 + (7 - column) : (7 - row) * 8 + column
     }
 
-    /// Whether black sits at the bottom, nil when the pieces don't tell: each side starts at its own
-    /// edge, and most of its pieces stay nearer to it.
+    /// Whether black sits at the bottom, nil when the picture doesn't tell. Each side starts at its own
+    /// edge, and most of its pieces stay nearer to it; towards the end of a game, when few are left, only
+    /// a clear difference counts. A pawn that has just moved tells it too: it never goes back.
     public var isFlipped: Bool? {
         func middle(_ side: Side) -> Double? {
             let rows = sides.indices.filter { sides[$0] == side }.map { Double($0 / 8) }
             return rows.isEmpty ? nil : rows.reduce(0, +) / Double(rows.count)
         }
-        guard let white = middle(.white), let black = middle(.black), abs(white - black) >= 1 else { return nil }
-        return white < black
+        guard let white = middle(.white), let black = middle(.black) else { return nil }
+        let count = pieces.compactMap { $0 }.count
+        if abs(white - black) >= (count >= 18 ? 1 : count >= 10 ? 1.8 : 3) { return white < black }
+        let fits = [false, true].filter { flipped in
+            guard let last = lastMove(flipped: flipped) else { return false }
+            return "pP".contains(onSquares(flipped)[last.to] ?? " ")
+        }
+        return fits.count == 1 ? fits[0] : nil
     }
 
     /// The first part of a FEN.
