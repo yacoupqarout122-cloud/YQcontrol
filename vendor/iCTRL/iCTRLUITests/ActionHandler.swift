@@ -1854,7 +1854,8 @@ class ActionHandler {
         let short = min(size.width, size.height), long = max(size.width, size.height)
         let turned = CGRect(x: 0, y: 0, width: isWide ? long : short, height: isWide ? short : long)
         cachedPointSize = turned
-        ScreenTurn.current = isWide ? ScreenTurn.side(of: resolveForegroundBundleId()) : .portrait
+        ScreenTurn.current = isWide ? ScreenTurn.side(of: resolveForegroundBundleId().map { XCUIApplication(bundleIdentifier: $0) }) : .portrait
+        ScreenTurn.size = turned.size
         iCTRLUITests.logBuffer.append("🔄 screen turned: \(Int(turned.width))x\(Int(turned.height)), orientation \(ScreenTurn.current.rawValue)")
         return turned
     }
@@ -1870,7 +1871,7 @@ class ActionHandler {
             return CGPoint(x: x, y: y)
         }
         let seconds = min(max(params?["seconds"]?.doubleValue ?? 1, 0.1), 10)
-        let record = ScreenTurn.record(name: "Fingers")
+        let record = XCSynthesizedEventRecord(name: "Fingers")
         for item in raw {
             guard case .object(let finger) = item, let from = point(finger["from"]), let to = point(finger["to"]) else {
                 return (nil, JSONRPCError(code: -32602, message: "touch_paths: each finger needs from: [x, y] and to: [x, y] in points", data: nil))
@@ -1878,28 +1879,13 @@ class ActionHandler {
             for end in [from, to] {
                 if let err = validateCoordinate(x: end.x, y: end.y, context: "touch_paths") { return (nil, err) }
             }
-            record.add(Self.finger(from: from, to: to, seconds: seconds))
+            record.add(ScreenTurn.finger(from: from, to: to, seconds: seconds))
         }
         lastTapTarget = nil
         if let raised = ObjCException.catching({ _ = try? record.synthesize() }) {
             return (nil, .serverError("touch_paths failed: \(raised)"))
         }
         return (["message": .string("\(raw.count) finger(s) for \(seconds)s"), "count": .int(raw.count)], nil)
-    }
-
-    /// Down, a push that starts and ends gently, and a rest at the far point.
-    static func finger(from: CGPoint, to: CGPoint, seconds: Double) -> XCPointerEventPath {
-        let path = XCPointerEventPath(forTouchAt: from, offset: 0)
-        path.pressDown(atOffset: 0)
-        if from != to {
-            let push = min(0.25, seconds * 0.6)
-            for step in 1...10 {
-                let t = Double(step) / 10, eased = t * t * t * (10 - 15 * t + 6 * t * t)
-                path.move(to: CGPoint(x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased), atOffset: push * t)
-            }
-        }
-        path.liftUp(atOffset: seconds)
-        return path
     }
 
     /// YQcontrol addition (vendor/VENDORED.md). Presses a volume button `count` times (1 to 16, one
@@ -8080,11 +8066,11 @@ class ActionHandler {
             }
             if let error = error { return (nil, error) }
             guard let path = path else { return (nil, .internalError) }
-            let record = ScreenTurn.record(name: "Continuous Path Drag")
-            let touch = XCPointerEventPath(forTouchAt: path.points[0], offset: 0.0)
+            let record = XCSynthesizedEventRecord(name: "Continuous Path Drag")
+            let touch = XCPointerEventPath(forTouchAt: ScreenTurn.native(path.points[0]), offset: 0.0)
             touch.pressDown(atOffset: 0.0)
             for sample in path.samples {
-                touch.move(to: sample.point, atOffset: sample.offset)
+                touch.move(to: ScreenTurn.native(sample.point), atOffset: sample.offset)
             }
             touch.liftUp(atOffset: path.duration + 0.05)
             record.add(touch)
@@ -8122,9 +8108,9 @@ class ActionHandler {
 
         let duration = cmd.duration ?? 0.5
 
-        let eventRecord = ScreenTurn.record(name: "Drag")
-        let startPoint = CGPoint(x: fromX, y: fromY)
-        let endPoint = CGPoint(x: toX, y: toY)
+        let eventRecord = XCSynthesizedEventRecord(name: "Drag")
+        let startPoint = ScreenTurn.native(CGPoint(x: fromX, y: fromY))
+        let endPoint = ScreenTurn.native(CGPoint(x: toX, y: toY))
         let eventPath = XCPointerEventPath(forTouchAt: startPoint, offset: 0.0)
         eventPath.pressDown(atOffset: 0.0)
         eventPath.move(to: endPoint, atOffset: duration)

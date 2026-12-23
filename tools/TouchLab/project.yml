@@ -1,0 +1,23 @@
+# Added for YQcontrol (2026). An app that writes down its touches, to test the helper's two-finger gesture on a turned screen.
+name: TouchLab
+options: {deploymentTarget: {iOS: "27.0"}}
+settings: {base: {SWIFT_VERSION: "5.0", CODE_SIGNING_ALLOWED: "NO"}}
+targets:
+  TouchLab:
+    type: application
+    platform: iOS
+    sources: [App]
+    info:
+      path: App/Info.plist
+      properties:
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationLandscapeLeft]
+    settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.example.touchlab, TARGETED_DEVICE_FAMILY: "1"}}
+  TouchLabUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests, ../../vendor/iCTRL/iCTRLUITests/ScreenTurn.swift, ../../vendor/iCTRL/iCTRLUITests/ObjCException.h, ../../vendor/iCTRL/iCTRLUITests/ObjCException.m]
+    dependencies: [{target: TouchLab}]
+    settings: {base: {GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.example.touchlab.uitests, SWIFT_OBJC_BRIDGING_HEADER: UITests/Bridge.h}}
+schemes:
+  TouchLab: {build: {targets: {TouchLab: all, TouchLabUITests: [test]}}, test: {targets: [TouchLabUITests]}}

@@ -1,4 +1,3 @@
-// Modified for YQcontrol (2026): touches on a turned screen.
 #ifndef XCTestPrivate_Bridging_Header_h
 #define XCTestPrivate_Bridging_Header_h
 
@@ -23,8 +22,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface XCSynthesizedEventRecord : NSObject
 - (instancetype)initWithName:(NSString *)name;
-// YQcontrol addition: for touches on a screen that lies on its side.
-- (instancetype)initWithName:(NSString *)name interfaceOrientation:(UIInterfaceOrientation)orientation;
 - (void)addPointerEventPath:(XCPointerEventPath *)eventPath;
 - (BOOL)synthesizeWithError:(NSError * _Nullable * _Nullable)error;
 @end
