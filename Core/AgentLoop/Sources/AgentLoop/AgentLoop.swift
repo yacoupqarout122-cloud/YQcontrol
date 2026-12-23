@@ -1240,7 +1240,7 @@ public actor AgentLoop {
     /// at the name the transcript ends in, which the next word may change.
     private func needsRestOfSentence(_ action: Action, on observation: Observation, heard: String) -> Bool {
         switch action {
-        case .done, .say, .confirm, .type, .enter, .ask, .repeatEvery, .closeApps, .turnOff, .link, .clearText,
+        case .done, .say, .confirm, .note, .type, .enter, .ask, .repeatEvery, .closeApps, .turnOff, .link, .clearText,
              .doubleTap, .hold, .drag, .fingers, .play, .back, .flick, .volume, .show:
             return true
         case .wait, .swipe, .home:
