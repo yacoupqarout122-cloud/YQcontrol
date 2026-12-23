@@ -36,71 +36,43 @@ final class TouchLab: XCTestCase {
         return pixel[0] > 180 && pixel[2] < 120
     }
 
-    private func during(_ name: String, _ start: (@escaping () -> Void) -> Void) {
+    /// The helper's own hands: walking for as long as sticks come, looking and jumping meanwhile.
+    func testHandsGoOn() throws {
         let app = open()
-        let ended = expectation(description: "ended")
         let began = now()
-        start { ended.fulfill() }
-        log("\(name): started after \(String(format: "%.2f", now() - began)) s")
-        usleep(1_000_000)
-        for _ in 0..<3 {
+        for turn in 0..<3 {
+            let record = XCSynthesizedEventRecord(name: "walk")
+            record.add(ScreenTurn.finger(from: CGPoint(x: 120, y: 300), to: CGPoint(x: 120, y: 240 - CGFloat(turn) * 5), seconds: 2))
+            if turn == 1 { record.add(ScreenTurn.finger(from: CGPoint(x: 700, y: 250), to: CGPoint(x: 700, y: 250), start: 1, seconds: 0.12)) }
+            Hands.shared.add(record)
+        }
+        log("hands: three sticks handed over after \(String(format: "%.2f", now() - began)) s")
+        for _ in 0..<6 {
             let t = now()
             let image = XCUIScreen.main.screenshot().image
-            log("\(name): picture at \(String(format: "%.2f", t - began)) took \(String(format: "%.2f", now() - t)) s, finger down on it: \(isRed(image))")
+            log("hands: picture at \(String(format: "%.2f", t - began)) took \(String(format: "%.2f", now() - t)) s, finger down on it: \(isRed(image))")
+            usleep(600_000)
         }
-        for x in [600.0, 700.0] {
-            let t = now()
-            let raised = ObjCException.catching { do { try self.tap(x).synthesize() } catch { self.log("tap error \(error)") } }
-            log("\(name): tap at \(String(format: "%.2f", t - began)) took \(String(format: "%.2f", now() - t)) s \(raised ?? "")")
-        }
-        wait(for: [ended], timeout: 20)
-        usleep(500_000)
-        log("\(name): \(app.staticTexts["log"].label)")
-        app.terminate()
-    }
-
-    func testA_BackgroundThread() {
-        during("thread") { done in
-            DispatchQueue.global(qos: .userInitiated).async {
-                _ = ObjCException.catching { do { try self.stick(4).synthesize() } catch { self.log("stick error \(error)") } }
-                done()
-            }
-        }
-    }
-
-    func testB_Completion() {
-        during("completion") { done in
-            guard let hands = XCUIDevice.shared.value(forKey: "eventSynthesizer") as? NSObject else { self.log("no synthesizer"); return done() }
-            let selector = NSSelectorFromString("synthesizeEvent:completion:")
-            guard hands.responds(to: selector) else { self.log("no such method"); return done() }
-            let block: @convention(block) (Bool, NSError?) -> Void = { ok, error in
-                if let error { self.log("completion error \(error)") }
-                done()
-            }
-            typealias Call = @convention(c) (NSObject, Selector, AnyObject, AnyObject) -> Void
-            let call = unsafeBitCast(hands.method(for: selector), to: Call.self)
-            _ = ObjCException.catching { call(hands, selector, self.stick(4), block as AnyObject) }
-        }
-    }
-
-    /// One stick after the other: how long is nobody at the joystick?
-    func testC_Chain() {
-        let app = open()
-        let queue = DispatchQueue(label: "sticks")
-        let ended = expectation(description: "ended")
-        for turn in 0..<4 {
-            queue.async {
-                _ = ObjCException.catching { try? self.stick(1.5, up: 60 + CGFloat(turn) * 5).synthesize() }
-                if turn == 3 { ended.fulfill() }
-            }
-        }
-        usleep(700_000)
+        Hands.shared.rest(upTo: 10)
+        log("hands: at rest after \(String(format: "%.2f", now() - began)) s")
         let t = now()
-        _ = XCUIScreen.main.screenshot()
-        log("chain: picture took \(String(format: "%.2f", now() - t)) s")
-        wait(for: [ended], timeout: 30)
+        try tap(600).synthesize()
+        log("hands: a tap right afterwards took \(String(format: "%.2f", now() - t)) s")
         usleep(500_000)
-        log("chain: \(app.staticTexts["log"].label)")
+        let label = app.staticTexts["log"].label
+        log("hands: \(label)")
+        XCTAssertTrue(label.contains("most 2:"), "a jump within the walk")
+        XCTAssertTrue(label.contains("600,250"), "the tap afterwards")
+        XCTAssertEqual(label.components(separatedBy: " | ").count, 5)
+
+        // Called off: only the stick that is down goes on to its end.
+        for _ in 0..<3 { Hands.shared.add(stick(2)) }
+        usleep(300_000)
+        let stopped = now()
+        Hands.shared.clear()
+        Hands.shared.rest()
+        log("hands: called off, at rest after \(String(format: "%.2f", now() - stopped)) s")
+        XCTAssertLessThan(now() - stopped, 3)
         app.terminate()
     }
 }
