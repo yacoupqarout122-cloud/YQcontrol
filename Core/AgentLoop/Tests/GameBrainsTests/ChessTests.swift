@@ -1,0 +1,100 @@
+// Added for YQcontrol (2026).
+
+import XCTest
+@testable import GameBrains
+
+final class ChessTests: XCTestCase {
+    /// The known numbers of positions after a few moves prove the rules: castling, en passant,
+    /// promotion, pins and checks.
+    func testTheRulesAreComplete() throws {
+        func count(_ position: ChessPosition, _ depth: Int) -> Int {
+            let moves = position.legalMoves
+            return depth == 1 ? moves.count : moves.reduce(0) { $0 + count(position.after($1)!, depth - 1) }
+        }
+        XCTAssertEqual(count(.start, 3), 8902)
+        XCTAssertEqual(count(try XCTUnwrap(ChessPosition(fen: "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1")), 2), 2039)
+        XCTAssertEqual(count(try XCTUnwrap(ChessPosition(fen: "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")), 3), 2812)
+    }
+
+    func testReadsAFenTheWayAnAIWritesIt() throws {
+        XCTAssertEqual(ChessPosition(fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"), .start)
+        // Castling rights that can't be are dropped; the engine would search for the missing rook forever.
+        let moved = try XCTUnwrap(ChessPosition(fen: "4k3/8/8/8/8/8/8/4K3 w KQkq e9 x y"))
+        XCTAssertEqual(moved.fen, "4k3/8/8/8/8/8/8/4K3 w - - 0 1")
+        for wrong in ["", "hello", "8/8/8/8/8/8/8/8 w - - 0 1", "k7/8/8/8/8/8/8 w", "kk6/8/8/8/8/8/8/K7 w", "P3k3/8/8/8/8/8/8/4K3 w", "4k3/8/8/8/8/8/4R3/4K3 w - - 0 1",
+                      "kK6/8/8/8/8/8/8/8 w"] {
+            XCTAssertNil(ChessPosition(fen: wrong), wrong)
+        }
+    }
+
+    func testKnowsWhenTheGameIsOver() throws {
+        XCTAssertEqual(try XCTUnwrap(ChessPosition(fen: "R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1")).ending, .checkmate(winner: .white))
+        XCTAssertEqual(try XCTUnwrap(ChessPosition(fen: "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")).ending, .stalemate)
+        XCTAssertEqual(try XCTUnwrap(ChessPosition(fen: "7k/8/6K1/8/8/8/8/6B1 b - - 0 1")).ending, .tooFewPieces)
+        XCTAssertNil(ChessPosition.start.ending)
+    }
+
+    func testStockfishSolvesPuzzles() async throws {
+        let puzzles = [
+            ("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8"), // mate in 1
+            ("kbK5/pp6/1P6/8/8/8/8/R7 w - - 0 1", "a1a6"), // mate in 2
+            ("r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1", "h5f7"),
+            ("8/P7/8/8/8/8/k6K/8 w - - 0 1", "a7a8q"),
+        ]
+        for (fen, move) in puzzles {
+            let found = await Stockfish.bestMove(from: try XCTUnwrap(ChessPosition(fen: fen)), seconds: 0.3)
+            XCTAssertEqual(found, move, fen)
+        }
+    }
+
+    // MARK: The board on a picture
+
+    private struct Shot: Decodable { let file: String, fen: String, flipped: Bool, x: Double, y: Double, step: Double, theme: String }
+
+    /// Screenshots drawn by tools/chess_boards.py: six colour schemes, two sets of pieces, both
+    /// directions, marked squares, dots for possible moves, and JPEG noise.
+    func testReadsBoardsFromScreenshots() throws {
+        guard let folder = ProcessInfo.processInfo.environment["CHESS_BOARDS"].map(URL.init(fileURLWithPath:)) else { throw XCTSkip("CHESS_BOARDS is not set") }
+        let shots = try JSONDecoder().decode([Shot].self, from: Data(contentsOf: folder.appendingPathComponent("index.json")))
+        XCTAssertGreaterThan(shots.count, 50)
+        var found = 0, whole = 0, squares = 0, time = 0.0
+        for shot in shots {
+            let image = try XCTUnwrap(Self.ppm(Data(contentsOf: folder.appendingPathComponent(shot.file))))
+            let began = Date()
+            guard let frame = ChessVision.findBoard(in: image) else { XCTFail("no board in \(shot.file)"); continue }
+            let seen = ChessVision.read(image, frame)
+            time += Date().timeIntervalSince(began)
+            if abs(frame.x - shot.x) <= 3, abs(frame.y - shot.y) <= 3, abs(frame.cellWidth - shot.step) <= 0.6 { found += 1 }
+            let board = try XCTUnwrap(ChessPosition(fen: shot.fen)).sides
+            let wanted = (0..<64).map { cell -> Side? in
+                let row = cell / 8, column = cell % 8
+                return board[shot.flipped ? row * 8 + 7 - column : (7 - row) * 8 + column]
+            }
+            let right = zip(seen, wanted).filter { $0 == $1 }.count
+            squares += right
+            if right == 64 { whole += 1 } else { print("\(shot.file) \(shot.theme): \(64 - right) squares wrong") }
+        }
+        print("MEASURED chess boards: found \(found) of \(shots.count), squares right \(squares) of \(shots.count * 64), whole boards right \(whole) of \(shots.count), \(Int(time / Double(shots.count) * 1000)) ms each")
+        XCTAssertEqual(found, shots.count)
+        XCTAssertGreaterThanOrEqual(Double(whole), Double(shots.count) * 0.98)
+    }
+
+    func testSeesNoBoardWhereThereIsNone() {
+        var random = Seeded(seed: 3)
+        let noise = BoardImage(width: 440, height: 956, rgb: (0..<(440 * 956 * 3)).map { _ in UInt8.random(in: 0...255, using: &random) })!
+        XCTAssertNil(ChessVision.findBoard(in: noise))
+        XCTAssertNil(ChessVision.findBoard(in: BoardImage(width: 440, height: 956, rgb: [UInt8](repeating: 240, count: 440 * 956 * 3))!))
+    }
+
+    static func ppm(_ data: Data) -> BoardImage? {
+        let bytes = [UInt8](data)
+        var numbers: [Int] = [], index = 2
+        while numbers.count < 3 {
+            while bytes[index] <= 32 { index += 1 }
+            var number = 0
+            while bytes[index] > 32 { number = number * 10 + Int(bytes[index] - 48); index += 1 }
+            numbers.append(number)
+        }
+        return BoardImage(width: numbers[0], height: numbers[1], rgb: Array(bytes[(index + 1)...]))
+    }
+}

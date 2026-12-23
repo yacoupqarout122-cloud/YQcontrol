@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): a free backup.
+
 import Foundation
 
 public enum OpenRouterRouting: String, CaseIterable, Sendable {
@@ -41,6 +43,16 @@ extension ChatCompletionsActionModel {
 
     /// The OpenRouter endpoint every OpenRouter preset posts to.
     private static let openRouter = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
+
+    /// OpenRouter's own pick among the AIs that cost nothing. Slower, limited to a number of requests
+    /// a day, and which AI answers changes; good enough to finish a task when nothing else answers.
+    public static func freeBackup(apiKey: String) -> ChatCompletionsActionModel {
+        ChatCompletionsActionModel(Configuration(
+            endpoint: openRouter, apiKey: apiKey, model: "openrouter/free", name: "free backup",
+            // Some of them think at length first, which counts towards the limit.
+            extraBody: ["max_tokens": 4000], timeout: 30
+        ))
+    }
 
     public static func geminiFlash(apiKey: String) -> ChatCompletionsActionModel {
         openRouterModel(id: ActionPreset.gemini.rawValue, apiKey: apiKey)

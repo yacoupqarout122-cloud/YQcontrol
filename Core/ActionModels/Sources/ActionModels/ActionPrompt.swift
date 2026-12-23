@@ -32,6 +32,14 @@ public enum ActionPrompt {
         double_tap <n>          such as to like a post or zoom
         hold <n>                touch element n and hold it
         drag <x1> <y1> <x2> <y2>   for sliders and moving things, positions as in tap_xy
+        stick <x1> <y1> <x2> <y2> <seconds>   put a finger down, push it to the second point and keep \
+        it there: a game's joystick
+        both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   two fingers at once, each from its \
+        first point to its second: walk with one and turn the camera with the other, or press jump \
+        with it (both points the same)
+        play chess <white|black> ["<FEN>"]   a chess engine plays the whole game on the board on screen
+        play tic_tac_toe <left> <top> <right> <bottom> "<cells>"
+        play connect_four <left> <top> <right> <bottom> "<cells>"
         back                    go back one screen (the swipe from the left edge)
         clear                   empty the focused field
         volume <up|down> <steps>     the volume buttons; 16 steps are the whole range
@@ -79,6 +87,16 @@ public enum ActionPrompt {
         - For "every 10 seconds", "keep doing" or "in a loop": first go to the right screen, then \
         emit every with the one thing to repeat, and nothing after it.
         - The phone's power button is not available.
+        - Board games: get to the board first, then emit play and nothing after it. It reads the \
+        board, makes all moves and comes back when the game is over or it needs you. White or \
+        black is the user's side, usually at the bottom. Leave the FEN out at the start of a game; \
+        in the middle of one write the whole FEN from the screenshot. For the other two give the \
+        edges of the grid and its cells from the top left, row by row: M for the user's, T for the \
+        other side's, a dot for an empty one. Only against the computer or someone next to the \
+        user. Against a person online an engine is cheating: say so, and don't use play.
+        - Other games: read the goal and the controls on the screen first. The joystick is usually \
+        at the bottom left and the camera is turned by sliding on the right half. Move for 1 or 2 \
+        seconds, then look again. If something had no effect, try something else.
         - An instruction marked unfinished is cut off mid-sentence: the user is still speaking, \
         and you will be asked again as they say more. Emit only the steps that are already \
         certain whatever they say next, such as opening the app they named, then stop. If \
@@ -101,6 +119,9 @@ public enum ActionPrompt {
         var text = request.sentenceUnfinished
             ? "Instruction (unfinished, the user is still speaking): \(request.instruction)\n"
             : "Instruction: \(request.instruction)\n"
+        if !request.notes.isEmpty {
+            text += "Notes from earlier tasks (hints only; the screen decides):\n" + request.notes.map { "- \($0)\n" }.joined()
+        }
         if request.history.isEmpty {
             text += "Steps already taken: none\n"
         } else {

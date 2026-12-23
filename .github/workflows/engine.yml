@@ -1,0 +1,30 @@
+name: Engine on Linux
+# The task engine and the games don't need a Mac, and Linux machines start at once.
+on:
+  push:
+    branches: [update12]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Draw chess screenshots
+        run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q chess cairosvg pillow
+          /tmp/v/bin/python tools/chess_boards.py /tmp/boards 240
+      - name: Test
+        env:
+          CHESS_BOARDS: /tmp/boards
+        run: |
+          swift --version
+          swift test --package-path Core/StardiveProtocol 2>&1 | grep -E "error|Executed" || exit 1
+          swift test -c release -Xswiftc -enable-testing --package-path Core/AgentLoop > test.log 2>&1; code=$?
+          grep -E "error:|MEASURED|failed|Executed|squares wrong" test.log | head -150
+          test $code = 0 || tail -5 test.log
+          exit $code

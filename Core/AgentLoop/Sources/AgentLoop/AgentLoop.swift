@@ -102,6 +102,7 @@ public actor AgentLoop {
     private let model: any ActionModel
     private let config: AgentLoopConfig
     private let clock: any AgentClock
+    private let memory: (any AgentMemory)?
     private let statusOutput: AsyncStream<AgentStatus>.Continuation
     private let metricsOutput: AsyncStream<TaskMetrics>.Continuation
     private let requestsOutput: AsyncStream<AgentRequest>.Continuation
@@ -140,6 +141,8 @@ public actor AgentLoop {
     private var stopped: (assignment: Assignment, at: Date)?
     /// The loop the user asked for; kept while it is held, until another one replaces it.
     private var routine: Routine?
+    /// The chess game played last, to take it up again after an interruption.
+    private var chessGame: GamePlayer.ChessGame?
     /// Whether the loop is on hold because the user is speaking.
     private var routineIsPaused = false
 
@@ -157,12 +160,14 @@ public actor AgentLoop {
         phone: any PhoneControl,
         model: any ActionModel,
         config: AgentLoopConfig = .init(),
-        clock: any AgentClock = SystemClock()
+        clock: any AgentClock = SystemClock(),
+        memory: (any AgentMemory)? = nil
     ) {
         self.phone = phone
         self.model = model
         self.config = config
         self.clock = clock
+        self.memory = memory
         (statuses, statusOutput) = AsyncStream.makeStream()
         (metrics, metricsOutput) = AsyncStream.makeStream()
         (requests, requestsOutput) = AsyncStream.makeStream()
@@ -456,7 +461,7 @@ public actor AgentLoop {
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 failures += 1
-                let failure = error as? TaskFailure ?? .model(TaskFailure.describe(error))
+                let failure = TaskFailure.of(error)
                 emit(.failed(failure))
                 try? await clock.sleep(seconds: config.outcomePause)
                 guard !Task.isCancelled else { return }
@@ -615,13 +620,14 @@ public actor AgentLoop {
             } else if Task.isCancelled {
                 turn.metrics.outcome = .interrupted
             } else {
-                let failure = error as? TaskFailure ?? .model(TaskFailure.describe(error))
+                let failure = TaskFailure.of(error)
                 end(turn.assignmentID)
                 emit(.failed(failure))
                 turn.metrics.outcome = .failed(failure.detail)
             }
         }
         if !Task.isCancelled { noteSentenceEnd(in: &turn) }
+        if turn.metrics.outcome != .interrupted, !turn.metrics.waitsForAnswer { await remember(turn) }
         if activeTurn?.serial == turn.serial {
             if turn.startedAt != turn.spokenAt, let assignment { turn.metrics.instruction = assignment.instruction }
             activeTurn = nil
@@ -652,6 +658,47 @@ public actor AgentLoop {
         }
     }
 
+    /// Hands the finished task to memory.
+    private func remember(_ turn: Turn) async {
+        guard let memory, let task = assignment, task.id == turn.assignmentID, !task.isRound else { return }
+        let steps = zip(task.history, task.places).compactMap { step, place -> FinishedTask.Step? in
+            guard step.action.touchesPhone else { return nil }
+            if case .wait = step.action { return nil }
+            let didNothing = step.outcome.hasPrefix("touch sent") || step.outcome.hasPrefix("failed") || step.outcome.hasPrefix("not tapped")
+            return FinishedTask.Step(app: place.app, words: Self.words(for: step, isPrivate: place.isPrivate), didNothing: didNothing)
+        }
+        var failure: String?
+        if case .failed(let reason) = turn.metrics.outcome { failure = reason }
+        await memory.learn(FinishedTask(instruction: task.instruction, steps: steps, failure: failure,
+                                        seconds: clock.now().timeIntervalSince(turn.spokenAt ?? turn.startedAt)))
+    }
+
+    /// A step as it can be told on another day: without what was typed, and nil for one that only makes
+    /// sense on the screen it was done on.
+    private static func words(for step: CompletedStep, isPrivate: Bool) -> String? {
+        switch step.action {
+        case .tap, .tapPoint, .doubleTap, .hold:
+            let label = step.target.replacingOccurrences(of: "\n", with: " ")
+            guard !isPrivate, !label.isEmpty, label.count <= 40 else { return nil }
+            let verb = switch step.action {
+            case .doubleTap: "double_tap"
+            case .hold: "hold"
+            default: "tap"
+            }
+            return "\(verb) \"\(label)\""
+        case .type: return "type the text"
+        case .enter: return "enter"
+        case .swipe(let direction): return "swipe \(direction.rawValue)"
+        case .flick(let direction): return "flick \(direction.rawValue)"
+        case .open(let app): return "open \"\(app)\""
+        case .home: return "home"
+        case .back: return "back"
+        case .clearText: return "clear"
+        case .show(let panel): return "show \(panel.rawValue)"
+        default: return nil
+        }
+    }
+
     /// Leaves the question up until the user has answered it, or for `questionTimeout`.
     private func waitForAnswer(_ assignmentID: Int) async {
         try? await clock.sleep(seconds: config.questionTimeout)
@@ -666,11 +713,24 @@ public actor AgentLoop {
     private func pursue(_ turn: inout Turn) async throws {
         var observation = try await firstLook()
         var lookedAt = clock.now()
+        var troubles = 0
         while true {
             emit(.thinking(about: heard(in: turn)))
             let before = observation
             let performed = turn.metrics.actions
-            let end = try await runBatch(decidedFrom: observation, turn: &turn)
+            let end: BatchEnd
+            do {
+                end = try await runBatch(decidedFrom: observation, turn: &turn)
+                troubles = 0
+            } catch let failure as TaskFailure where failure.canPass && troubles < config.modelRetries {
+                // What was done so far stands: the AI is asked again from a new look at the screen.
+                try Task.checkCancellation()
+                troubles += 1
+                turn.metrics.recoveries += 1
+                emit(.tryingAgain(after: failure))
+                try await clock.sleep(seconds: max(failure.retryAfter ?? 0, Double(troubles) * 1.2))
+                end = .lookAgain(afterTouching: turn.metrics.actions > performed)
+            }
             if case .done = end { return }
             // Checked before settling and looking, which would only delay the error. Calls
             // made while the user was speaking are bounded by the speech itself.
@@ -777,9 +837,12 @@ public actor AgentLoop {
             }
             return try await openPostComposer(on: observation, turn: &turn)
         }
+        let notes = await memory?.recall(assignment.instruction, app: observation.appBundleID) ?? []
+        try Task.checkCancellation()
+        guard try owns(turn) else { throw CancellationError() }
         let request = ModelRequest(
             instruction: assignment.instruction, observation: observation, history: assignment.history,
-            sentenceUnfinished: early, continuesTask: assignment.isContinued
+            sentenceUnfinished: early, continuesTask: assignment.isContinued, notes: notes
         )
         turn.metrics.modelCalls += 1
         if early { turn.metrics.earlyModelCalls += 1 }
@@ -883,6 +946,22 @@ public actor AgentLoop {
                     turn.isDone = true
                     turn.sequel = .request(action == .closeApps ? .closeApps : .turnOff)
                     emit(.closing)
+                case .play(let game):
+                    guard trust == .asObserved else { return .lookAgain(afterTouching: touchedPhone) }
+                    switch try await play(game, turn: &turn) {
+                    case .finished(let result):
+                        record(CompletedStep(action: action, outcome: "the game is over: \(result)"), for: turn.assignmentID)
+                        end(turn.assignmentID)
+                        turn.isDone = true
+                        turn.answer = result
+                        emit(.answering(result))
+                        emit(.done(result))
+                    case .handedBack(let reason):
+                        record(CompletedStep(action: action, outcome: reason), for: turn.assignmentID)
+                        turn.handBacks += 1
+                        guard turn.handBacks <= 6 else { throw TaskFailure.phone("I can't follow this board: \(reason)") }
+                        return .lookAgain(afterTouching: true)
+                    }
                 case .confirm(let what):
                     announcedRisk = what
                 default:
@@ -962,7 +1041,7 @@ public actor AgentLoop {
             if Task.isCancelled { throw CancellationError() }
             if turn.isDone { return .done }
             if let failure = error as? TaskFailure { throw failure }
-            guard let asked = heardThen else { throw TaskFailure.model(TaskFailure.describe(error)) }
+            guard let asked = heardThen else { throw TaskFailure.of(error) }
             // A request made on half a sentence may fail quietly: the model is asked again
             // once the user has said more.
             _ = try await speechAfter(asked, for: turn)
@@ -986,9 +1065,38 @@ public actor AgentLoop {
             _ = try await speechAfter(asked, for: turn)
             return .lookAgain(afterTouching: false)
         }
-        guard sawAction else { throw TaskFailure.model("The model returned no actions") }
+        guard sawAction else { throw TaskFailure.ai(.unusable, "no actions") }
         return .lookAgain(afterTouching: touchedPhone)
     }
+
+    /// Lets the engine play. A game that is interrupted can be taken up again.
+    private func play(_ game: BoardGame, turn: inout Turn) async throws -> GamePlayer.Result {
+        emit(.playing(game.title))
+        unsettledSince = clock.now()
+        lastTouchDrewItsScreen = false
+        let moves = MoveCount()
+        let player = GamePlayer(phone: phone, clock: clock, picture: config.picture, thinking: config.gameThinking,
+                                report: { [weak self] line in await self?.emit(.playing(line)) }, moved: { moves.add() })
+        defer {
+            turn.metrics.actions += moves.count
+            if turn.firstPerformedAt == nil, moves.count > 0 { turn.firstPerformedAt = clock.now() }
+        }
+        do {
+            switch game {
+            case .chess(let asWhite, let position):
+                return try await player.playChess(asWhite: asWhite, position: position, before: chessGame) { [weak self] in await self?.keep($0) }
+            case .ticTacToe(let area, let cells):
+                return try await player.playTicTacToe(in: area, cells: cells)
+            case .connectFour(let area, let cells):
+                return try await player.playConnectFour(in: area, cells: cells)
+            }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw error as? TaskFailure ?? .phone(TaskFailure.describe(error))
+        }
+    }
+
+    private func keep(_ game: GamePlayer.ChessGame) { chessGame = game }
 
     // MARK: - Speech in progress
 
@@ -1065,7 +1173,7 @@ public actor AgentLoop {
     private func needsRestOfSentence(_ action: Action, on observation: Observation, heard: String) -> Bool {
         switch action {
         case .done, .say, .confirm, .type, .enter, .ask, .repeatEvery, .closeApps, .turnOff, .link, .clearText,
-             .doubleTap, .hold, .drag, .back, .flick, .volume, .show:
+             .doubleTap, .hold, .drag, .fingers, .play, .back, .flick, .volume, .show:
             return true
         case .wait, .swipe, .home:
             return false
@@ -1112,6 +1220,10 @@ public actor AgentLoop {
     /// `actions` is one action, or several taps for the phone to send together.
     private func perform(_ actions: [Action], decidedFrom observation: Observation, turn: inout Turn) async throws {
         func target(_ action: Action) -> String { observation.target(of: action)?.label ?? "" }
+        func place(_ action: Action) -> StepPlace {
+            let touched = observation.target(of: action)
+            return StepPlace(app: observation.appBundleID, isPrivate: touched?.isKey == true || touched?.isTextInput == true && touched?.kind == "SecureTextField")
+        }
         let began = clock.now()
         do {
             if actions.count == 1 {
@@ -1128,19 +1240,19 @@ public actor AgentLoop {
                         let left = max(0, seconds - clock.now().timeIntervalSince(began))
                         outcome = "interrupted with \(Int(left.rounded(.up))) seconds left"
                     }
-                    record(CompletedStep(action: action, target: target(action), outcome: outcome), for: turn.assignmentID)
+                    record(CompletedStep(action: action, target: target(action), outcome: outcome), for: turn.assignmentID, at: place(action))
                 }
                 throw CancellationError()
             }
             let failure = TaskFailure.phone(TaskFailure.describe(error))
             for action in actions {
-                record(CompletedStep(action: action, target: target(action), outcome: "failed: \(failure.detail)"), for: turn.assignmentID)
+                record(CompletedStep(action: action, target: target(action), outcome: "failed: \(failure.detail)"), for: turn.assignmentID, at: place(action))
             }
             throw failure
         }
         unsettledSince = clock.now()
         if case .open? = actions.last { lastTouchDrewItsScreen = true } else { lastTouchDrewItsScreen = false }
-        for action in actions { record(CompletedStep(action: action, target: target(action)), for: turn.assignmentID) }
+        for action in actions { record(CompletedStep(action: action, target: target(action)), for: turn.assignmentID, at: place(action)) }
         turn.metrics.actions += actions.count
         if turn.firstPerformedAt == nil { turn.firstPerformedAt = clock.now() }
         try Task.checkCancellation()
@@ -1180,9 +1292,10 @@ public actor AgentLoop {
 
     /// Adds a step to the history of the assignment a turn belongs to. A turn that outlived its
     /// assignment (the user dismissed it) records nothing.
-    private func record(_ step: CompletedStep, for assignmentID: Int) {
+    private func record(_ step: CompletedStep, for assignmentID: Int, at place: StepPlace = StepPlace()) {
         guard assignment?.id == assignmentID else { return }
         assignment?.history.append(step)
+        assignment?.places.append(place)
     }
 
     /// Marks an assignment as ended now, which starts its correction window.
@@ -1241,6 +1354,8 @@ private struct Assignment {
     var spokenAt: Date?
     /// Steps performed for this instruction across all of its turns, oldest first.
     var history: [CompletedStep] = []
+    /// Where each step of `history` was done.
+    var places: [StepPlace] = []
     /// When the last turn ended; nil while one is running.
     var endedAt: Date?
     /// What the model asked the user, until it is answered.
@@ -1257,6 +1372,21 @@ private struct Assignment {
         guard let endedAt else { return true }
         return time.timeIntervalSince(endedAt) <= window
     }
+}
+
+/// Where a step was done.
+private struct StepPlace: Sendable {
+    var app = ""
+    /// Whether its name could give away something typed, such as a digit of a passcode.
+    var isPrivate = false
+}
+
+/// Counts the moves of a game while it is played.
+private final class MoveCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var moves = 0
+    var count: Int { lock.withLock { moves } }
+    func add() { lock.withLock { moves += 1 } }
 }
 
 /// The state of one turn, owned by the task that runs it.
@@ -1278,6 +1408,8 @@ private struct Turn: Sendable {
     /// Whether the model has declared the instruction complete, or ended the turn otherwise.
     var isDone = false
     var sequel = Sequel.none
+    /// How often the game player needed the model's help.
+    var handBacks = 0
 
     /// What comes after the turn.
     enum Sequel: Sendable {

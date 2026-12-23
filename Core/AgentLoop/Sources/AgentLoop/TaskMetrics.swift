@@ -33,6 +33,8 @@ public struct TaskMetrics: Sendable, Equatable {
     /// phone; nil if none was performed. Negative when that was while the user was still speaking.
     public var firstActionPerformedAfter: TimeInterval?
     public var modelCalls: Int
+    /// How many AI requests failed and were made again.
+    public var recoveries = 0
     /// How many of `modelCalls` were made before the utterance ended.
     public var earlyModelCalls: Int
     /// Actions performed on the phone, including one that was in flight when the task was

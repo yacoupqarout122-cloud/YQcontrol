@@ -230,7 +230,7 @@ final class TaskTests: XCTestCase {
         XCTAssertEqual(h.statusLines, [
             "listening Listening",
             "thinking Thinking|open Maps",
-            "error Model Error|The model is overloaded",
+            "error AI Problem|The model is overloaded",
             "listening Listening",
         ])
         XCTAssertEqual(h.metrics.values.map(\.outcome), [.failed("The model is overloaded")])
@@ -250,17 +250,21 @@ final class TaskTests: XCTestCase {
         await h.backToListening()
 
         XCTAssertEqual(h.phone.performed.values, [.tap(element: 2)])
-        XCTAssertEqual(h.statusLines.suffix(2), ["error Model Error|Connection lost", "listening Listening"])
+        XCTAssertEqual(h.statusLines.suffix(2), ["error AI Problem|Connection lost", "listening Listening"])
     }
 
-    func testAnEmptyReplyIsAModelError() async {
-        let h = Harness()
+    func testAnEmptyReplyIsAskedForAgainAndThenGivenUp() async {
+        let h = Harness { $0.modelRetries = 1 }
+        h.model.reply()
         h.model.reply()
 
         await h.say("do something")
         await h.backToListening()
 
-        XCTAssertEqual(h.statusLines.suffix(2), ["error Model Error|The model returned no actions", "listening Listening"])
+        XCTAssertEqual(h.model.requests.count, 2)
+        XCTAssertEqual(h.statusLines.suffix(2), [
+            "error Unclear AI answer|The AI answered with nothing that can be done. (no actions)", "listening Listening",
+        ])
     }
 
     func testAPhoneErrorEndsTheTaskAndTheLoopStaysUsable() async {

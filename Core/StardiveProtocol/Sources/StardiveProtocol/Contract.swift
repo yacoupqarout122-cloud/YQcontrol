@@ -116,6 +116,9 @@ public enum SystemPanel: String, Sendable, Codable, CaseIterable {
 ///     every <seconds> "<task>"  does the task again and again until the user says stop
 ///     close_apps                closes every app, this one and its helper last
 ///     turn_off                  the same, asked for as "turn yourself off"
+///     stick <x1> <y1> <x2> <y2> <seconds>   a finger goes from one point to another and stays there
+///     both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   the same with two fingers at once
+///     play <game> ...           a built-in engine plays a board game to its end; see `BoardGame`
 ///     done "<few words>"        the instruction is complete
 public enum Action: Sendable, Equatable {
     case tap(element: Int)
@@ -141,13 +144,15 @@ public enum Action: Sendable, Equatable {
     case repeatEvery(seconds: Double, task: String)
     case closeApps
     case turnOff
+    case fingers([FingerPath], seconds: Double)
+    case play(BoardGame)
     case done(summary: String)
 
     /// Whether a `PhoneControl` performs this action. The others are handled by the loop, and
     /// `closeApps` and `turnOff` by the app around it.
     public var touchesPhone: Bool {
         switch self {
-        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .done: false
+        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .play, .done: false
         default: true
         }
     }
@@ -167,6 +172,10 @@ public protocol PhoneControl: Sendable {
     /// that only need elements pass `includeImage: false`.
     func observe(includeImage: Bool) async throws -> Observation
 
+    /// A quick look: the picture and the size of the screen, without the elements when the phone can
+    /// leave them out.
+    func glimpse() async throws -> Observation
+
     /// Performs one action for which `touchesPhone` is true and returns once it has been sent,
     /// without waiting for the screen to settle. Element numbers in `action` refer to
     /// `observation`, the look the action was decided from. `open` is the exception to not
@@ -181,6 +190,8 @@ public protocol PhoneControl: Sendable {
 }
 
 public extension PhoneControl {
+    func glimpse() async throws -> Observation { try await observe(includeImage: true) }
+
     /// One at a time, for a phone with no faster way.
     func perform(taps: [Action], decidedFrom observation: Observation) async throws {
         for tap in taps { try await perform(tap, decidedFrom: observation) }
@@ -218,14 +229,17 @@ public struct ModelRequest: Sendable {
     /// True when the last line of `instruction` answers a question or changes a task that was still
     /// under way, so it can't be carried out by itself.
     public var continuesTask: Bool
+    /// What was learned from earlier tasks and may help with this one.
+    public var notes: [String]
 
     public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false,
-                continuesTask: Bool = false) {
+                continuesTask: Bool = false, notes: [String] = []) {
         self.instruction = instruction
         self.observation = observation
         self.history = history
         self.sentenceUnfinished = sentenceUnfinished
         self.continuesTask = continuesTask
+        self.notes = notes
     }
 }
 

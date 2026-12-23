@@ -1,4 +1,7 @@
+// Modified for YQcontrol (2026): says what kind of trouble it is.
+
 import Foundation
+import StardiveProtocol
 
 /// Why a hosted action model produced no complete reply.
 public enum ActionModelError: Error, Equatable, LocalizedError {
@@ -24,6 +27,13 @@ public enum ActionModelError: Error, Equatable, LocalizedError {
         }
     }
 
+    /// Which of two failures tells the user more, when a model and its backup both failed: one that
+    /// waiting doesn't cure, such as an empty account, says more than a busy server.
+    static func moreTelling(_ first: Error, _ second: Error) -> Error {
+        guard let first = first as? ActionModelError, let second = second as? ActionModelError else { return second }
+        return !first.trouble.canPass && second.trouble.canPass ? first : second
+    }
+
     public var errorDescription: String? {
         switch self {
         case .rateLimited(let retryAfter, let message):
@@ -33,5 +43,42 @@ public enum ActionModelError: Error, Equatable, LocalizedError {
         case .network(let reason): "Network error: \(reason)"
         case .badReply(let reason): "Bad reply: \(reason)"
         }
+    }
+}
+
+extension ActionModelError: ModelTroubleError {
+    public var trouble: ModelTrouble {
+        switch self {
+        case .rateLimited: .tooMany
+        case .timedOut: .tooSlow
+        case .network: .offline
+        case .http(let status, let message):
+            switch status {
+            case 401: .keyRefused
+            case 402: .noCredit
+            case 403: Self.isAboutMoney(message) ? .noCredit : .refused
+            case 404: .missing
+            case 408, 504, 524: .tooSlow
+            case 429: .tooMany
+            case 500...: .unavailable
+            default: .refused
+            }
+        case .badReply(let reason):
+            // Trouble that starts after the answer has begun is reported inside the answer.
+            if Self.isAboutMoney(reason) { .noCredit }
+            else if ["(429)", "rate limit", "rate-limit"].contains(where: reason.lowercased().contains) { .tooMany }
+            else if ["(500)", "(502)", "(503)", "(504)", "overloaded", "unavailable"].contains(where: reason.lowercased().contains) { .unavailable }
+            else { .unusable }
+        }
+    }
+
+    public var retryAfter: TimeInterval? {
+        if case .rateLimited(let seconds, _) = self { return seconds }
+        return nil
+    }
+
+    private static func isAboutMoney(_ text: String) -> Bool {
+        let text = text.lowercased()
+        return ["(402)", "insufficient credit", "requires more credits", "limit exceeded (total", "key limit exceeded", "budget"].contains(where: text.contains)
     }
 }

@@ -1,4 +1,4 @@
-// Modified for YQcontrol (2026): can ask the second model early.
+// Modified for YQcontrol (2026): can ask the second model early, and leaves out a model that can't work for a while.
 
 import Foundation
 import StardiveProtocol
@@ -78,10 +78,23 @@ public struct FallbackActionModel: ActionModel {
             try Task.checkCancellation()
         } catch {
             guard !emittedAction, !(error is CancellationError), !Task.isCancelled else { throw error }
-            if case ActionModelError.rateLimited(let retryAfter, _) = error {
-                await limit.activate(until: now().addingTimeInterval(retryAfter ?? rateLimitWindow))
+            await note(error)
+            do {
+                try await forward(secondary.actions(for: request), emit: emit)
+            } catch let second {
+                if second is CancellationError || Task.isCancelled { throw second }
+                throw ActionModelError.moreTelling(error, second)
             }
-            try await forward(secondary.actions(for: request), emit: emit)
+        }
+    }
+
+    /// Leaves the primary out for as long as its failure is sure to repeat.
+    private func note(_ error: Error) async {
+        guard let error = error as? ActionModelError else { return }
+        switch error.trouble {
+        case .tooMany: await limit.activate(until: now().addingTimeInterval(error.retryAfter ?? rateLimitWindow))
+        case .noCredit, .missing, .keyRefused: await limit.activate(until: now().addingTimeInterval(rateLimitWindow * 5))
+        default: break
         }
     }
 
@@ -98,10 +111,8 @@ public struct FallbackActionModel: ActionModel {
                 do {
                     return try await Self.run(primary, as: .primary, on: request, in: race, emit: emit)
                 } catch {
-                    if case ActionModelError.rateLimited(let retryAfter, _) = error {
-                        await limit.activate(until: now().addingTimeInterval(retryAfter ?? rateLimitWindow))
-                    }
-                    if race.endsWithFailure(of: .primary) || error is CancellationError { throw error }
+                    await note(error)
+                    if race.endsWithFailure(of: .primary, error) || error is CancellationError { throw race.moreTelling(error) }
                     return false
                 }
             }
@@ -114,7 +125,7 @@ public struct FallbackActionModel: ActionModel {
                 do {
                     return try await Self.run(secondary, as: .secondary, on: request, in: race, emit: emit)
                 } catch {
-                    if race.endsWithFailure(of: .secondary) || error is CancellationError { throw error }
+                    if race.endsWithFailure(of: .secondary, error) || error is CancellationError { throw race.moreTelling(error) }
                     return false
                 }
             }
@@ -163,6 +174,7 @@ private final class Race: @unchecked Sendable {
     private let lock = NSLock()
     private var winner: Runner?
     private var failed: [Runner] = []
+    private var errors: [Error] = []
 
     var isOpen: Bool { lock.withLock { winner == nil } }
 
@@ -177,10 +189,17 @@ private final class Race: @unchecked Sendable {
     }
 
     /// Notes a failure. True when there is nobody left to answer: `runner` had begun to, or the other failed too.
-    func endsWithFailure(of runner: Runner) -> Bool {
+    func endsWithFailure(of runner: Runner, _ error: Error) -> Bool {
         lock.withLock {
             failed.append(runner)
+            if winner == nil { errors.append(error) }
             return winner == runner || failed.count == 2
         }
+    }
+
+    /// The failure to report: `error`, or an earlier one of the other model that says more.
+    func moreTelling(_ error: Error) -> Error {
+        guard !(error is CancellationError) else { return error }
+        return lock.withLock { errors.reduce(error) { ActionModelError.moreTelling($1, $0) } }
     }
 }

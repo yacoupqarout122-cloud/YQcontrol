@@ -83,6 +83,9 @@ extension Observation {
         case .drag(let fromX, let fromY, let toX, let toY)
             where min(fromX, fromY, toX, toY) < 0 || max(fromX, toX) > width || max(fromY, toY) > height:
             "a point of the drag is off the screen"
+        case .fingers(let paths, _)
+            where paths.contains { min($0.fromX, $0.fromY, $0.toX, $0.toY) < 0 || max($0.fromX, $0.toX) > width || max($0.fromY, $0.toY) > height }:
+            "a point is off the screen"
         case .tapPoint(let x, let y) where x < 0 || y < 0 || x > width || y > height:
             "the point is off the screen"
         default:

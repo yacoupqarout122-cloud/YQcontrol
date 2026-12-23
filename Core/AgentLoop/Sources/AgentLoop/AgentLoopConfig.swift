@@ -1,6 +1,7 @@
 // Modified for YQcontrol (2026): pausing for speech, and questions.
 
 import Foundation
+import GameBrains
 
 /// Limits and timings of an `AgentLoop`.
 public struct AgentLoopConfig: Sendable {
@@ -45,6 +46,13 @@ public struct AgentLoopConfig: Sendable {
     public var pauseTimeout: TimeInterval
     /// How long a task that asked the user something waits for the answer.
     public var questionTimeout: TimeInterval
+    /// How often in a row a failed AI request is made again, with a new look at the screen, before
+    /// the task is given up. Only for trouble that can pass; see `ModelTrouble.canPass`.
+    public var modelRetries: Int
+    /// How long the engine thinks about each move of a board game, in seconds.
+    public var gameThinking: TimeInterval
+    /// Turns the JPEG of a look into pixels, for board games.
+    public var picture: @Sendable (Data) -> BoardImage?
 
     public init(
         maxActions: Int = 25,
@@ -61,7 +69,10 @@ public struct AgentLoopConfig: Sendable {
         tapGatherPause: TimeInterval = 0.04,
         pausesForSpeech: Bool = false,
         pauseTimeout: TimeInterval = 5,
-        questionTimeout: TimeInterval = 60
+        questionTimeout: TimeInterval = 60,
+        modelRetries: Int = 3,
+        gameThinking: TimeInterval = 1,
+        picture: @escaping @Sendable (Data) -> BoardImage? = ScreenPicture.decode
     ) {
         self.maxActions = maxActions
         self.maxModelCalls = maxModelCalls
@@ -78,5 +89,8 @@ public struct AgentLoopConfig: Sendable {
         self.pausesForSpeech = pausesForSpeech
         self.pauseTimeout = pauseTimeout
         self.questionTimeout = questionTimeout
+        self.modelRetries = modelRetries
+        self.gameThinking = gameThinking
+        self.picture = picture
     }
 }

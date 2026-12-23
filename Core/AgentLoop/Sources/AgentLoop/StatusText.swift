@@ -6,12 +6,15 @@ import StardiveProtocol
 /// Why a task ended without finishing. The text is short and fit to show the user.
 enum TaskFailure: Error, Equatable {
     case model(String)
+    /// The AI failed, and this is what kind of trouble it was. The text is the technical detail.
+    case ai(ModelTrouble, String, retryAfter: TimeInterval? = nil)
     case phone(String)
     case limit(String)
 
     var label: String {
         switch self {
-        case .model: "Model Error"
+        case .model: "AI Problem"
+        case .ai(let trouble, _, _): trouble.label
         case .phone: "Phone Error"
         case .limit: "Step Limit"
         }
@@ -20,7 +23,26 @@ enum TaskFailure: Error, Equatable {
     var detail: String {
         switch self {
         case .model(let text), .phone(let text), .limit(let text): text
+        case .ai(let trouble, let text, _): text.isEmpty ? trouble.advice : "\(trouble.advice) (\(text))"
         }
+    }
+
+    /// Whether the same request may work a moment later.
+    var canPass: Bool {
+        guard case .ai(let trouble, _, let wait) = self else { return false }
+        return trouble.canPass && (wait ?? 0) <= 20
+    }
+
+    var retryAfter: TimeInterval? {
+        guard case .ai(_, _, let wait) = self else { return nil }
+        return wait
+    }
+
+    /// What a failed AI request means.
+    static func of(_ error: any Error) -> TaskFailure {
+        if let failure = error as? TaskFailure { return failure }
+        guard let known = error as? any ModelTroubleError else { return .model(describe(error)) }
+        return .ai(known.trouble, describe(error), retryAfter: known.retryAfter)
     }
 
     /// One bounded line saying what a phone or model implementation reported.
@@ -44,6 +66,8 @@ extension Action {
         case .doubleTap: "Tapping"
         case .hold: "Holding"
         case .drag: "Dragging"
+        case .fingers: "Moving"
+        case .play: "Playing"
         case .back: "Going Back"
         case .clearText: "Clearing"
         case .volume(let change, _): change == .up ? "Volume up" : "Volume down"
@@ -70,6 +94,11 @@ extension AgentStatus {
         AgentStatus(phase: .listening, label: "Paused", detail: heard)
     }
 
+    /// The AI failed and is asked again in a moment.
+    static func tryingAgain(after failure: TaskFailure) -> AgentStatus {
+        AgentStatus(phase: .thinking, label: "Trying again", detail: "\(failure.label). I'm asking again.")
+    }
+
     static func thinking(about heard: String) -> AgentStatus {
         AgentStatus(phase: .thinking, label: "Thinking", detail: heard)
     }
@@ -77,6 +106,10 @@ extension AgentStatus {
     /// `detail` is the utterance being worked on, or the text of a `say`.
     static func acting(_ action: Action, detail: String) -> AgentStatus {
         AgentStatus(phase: .acting, label: action.statusLabel, detail: detail)
+    }
+
+    static func playing(_ detail: String) -> AgentStatus {
+        AgentStatus(phase: .acting, label: "Playing", detail: detail)
     }
 
     /// An answer to the user, fit to read out.

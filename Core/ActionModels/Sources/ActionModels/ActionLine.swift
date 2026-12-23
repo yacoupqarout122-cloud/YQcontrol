@@ -38,6 +38,9 @@ public enum ActionLine {
         case "double_tap", "double-tap", "doubletap": return element(argument).map { .doubleTap(element: $0) }
         case "hold", "long_press", "long-press", "longpress": return element(argument).map { .hold(element: $0) }
         case "drag": return drag(argument)
+        case "stick", "joystick": return fingers(argument, count: 1)
+        case "both", "two_fingers": return fingers(argument, count: 2)
+        case "play": return play(argument)
         case "back": return isNote(argument) ? .back : nil
         case "clear", "clear_text": return isNote(argument) ? .clearText : nil
         case "volume": return volume(argument)
@@ -68,6 +71,10 @@ public enum ActionLine {
         case .doubleTap(let element): "double_tap \(element)"
         case .hold(let element): "hold \(element)"
         case .drag(let fromX, let fromY, let toX, let toY): "drag \(number(fromX)) \(number(fromY)) \(number(toX)) \(number(toY))"
+        case .fingers(let paths, let seconds):
+            (paths.count == 1 ? "stick " : "both ") + paths.map { "\(number($0.fromX)) \(number($0.fromY)) \(number($0.toX)) \(number($0.toY))" }.joined(separator: " ")
+                + " \(number(seconds))"
+        case .play(let game): format(game)
         case .back: "back"
         case .clearText: "clear"
         case .volume(let change, let steps): "volume \(change.rawValue) \(steps)"
@@ -112,6 +119,49 @@ public enum ActionLine {
         let numbers = argument.matches(of: numberPattern).compactMap { Double($0.output) }
         guard numbers.count == 4, let first = argument.first, first.isNumber || "-[<".contains(first) else { return nil }
         return .drag(fromX: numbers[0], fromY: numbers[1], toX: numbers[2], toY: numbers[3])
+    }
+
+    /// Four numbers for each finger, then the seconds they stay down.
+    private static func fingers(_ argument: Substring, count: Int) -> Action? {
+        let numbers = argument.matches(of: numberPattern).compactMap { Double($0.output) }
+        guard numbers.count == count * 4 + 1, let first = argument.first, first.isNumber || "-[<".contains(first), numbers[count * 4] > 0 else { return nil }
+        let paths = (0..<count).map { FingerPath(fromX: numbers[$0 * 4], fromY: numbers[$0 * 4 + 1], toX: numbers[$0 * 4 + 2], toY: numbers[$0 * 4 + 3]) }
+        return .fingers(paths, seconds: min(max(numbers[count * 4], 0.1), 10))
+    }
+
+    /// `play chess white`, `play chess black "<FEN>"`, `play tic_tac_toe 20 300 420 700 "M..T....."`.
+    private static func play(_ argument: Substring) -> Action? {
+        let name = argument.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        let game = name.lowercased().filter(\.isLetter)
+        let rest = argument.dropFirst(name.count)
+        let text = rest.firstIndex(where: isQuote).flatMap { quoted(rest[$0...]) } ?? ""
+        let plain = rest.prefix { !isQuote($0) }
+        if game == "chess" {
+            let words = plain.lowercased().split { !$0.isLetter }
+            let asWhite: Bool? = words.contains("white") ? true : words.contains("black") ? false : nil
+            return .play(.chess(asWhite: asWhite, position: text))
+        }
+        let numbers = plain.matches(of: numberPattern).compactMap { Double($0.output) }
+        guard numbers.count == 4 else { return nil }
+        let area = ScreenArea(left: numbers[0], top: numbers[1], right: numbers[2], bottom: numbers[3])
+        switch game {
+        case "tictactoe": return .play(.ticTacToe(area, cells: text))
+        case "connectfour", "connect": return .play(.connectFour(area, cells: text))
+        default: return nil
+        }
+    }
+
+    private static func format(_ game: BoardGame) -> String {
+        func board(_ name: String, _ area: ScreenArea, _ cells: String) -> String {
+            "play \(name) \(number(area.left)) \(number(area.top)) \(number(area.right)) \(number(area.bottom)) \(quote(cells))"
+        }
+        switch game {
+        case .chess(let asWhite, let position):
+            let side = asWhite.map { $0 ? " white" : " black" } ?? ""
+            return "play chess\(side)" + (position.isEmpty ? "" : " \(quote(position))")
+        case .ticTacToe(let area, let cells): return board("tic_tac_toe", area, cells)
+        case .connectFour(let area, let cells): return board("connect_four", area, cells)
+        }
     }
 
     private static func volume(_ argument: Substring) -> Action? {

@@ -43,6 +43,16 @@ extension RunnerClient: PhoneControl {
             capturedAt: sentAt)
     }
 
+    /// Only the picture, which takes a fraction of the time the elements take.
+    public func glimpse() async throws -> Observation {
+        let sentAt = Date()
+        let image = try await screenshot()
+        guard let width = image.width, let height = image.height, width > 0, height > 0 else {
+            throw RunnerError.invalidResponse("screenshot reported no size")
+        }
+        return Observation(jpeg: image.jpeg, width: width, height: height, elements: [], capturedAt: sentAt)
+    }
+
     /// Sends one action and returns as soon as the runner has performed it. Every gesture passes
     /// `settle: false`: the agent loop decides when the screen has settled.
     ///
@@ -85,6 +95,15 @@ extension RunnerClient: PhoneControl {
             }
         case .drag(let fromX, let fromY, let toX, let toY):
             try await drag(from: (fromX, fromY), to: (toX, toY), seconds: 0.6)
+        case .fingers(let paths, let seconds):
+            let fingers = paths.map { path in
+                JSONValue.object(["from": .array([.number(path.fromX), .number(path.fromY)]), "to": .array([.number(path.toX), .number(path.toY)])])
+            }
+            do {
+                _ = try await call("touch_paths", ["fingers": .array(fingers), "seconds": .number(seconds)], timeout: seconds + 20)
+            } catch RunnerError.rpc(code: Self.methodNotFound, message: _) {
+                throw RunnerError.outdated("several fingers at once")
+            }
         case .back:
             let size = try await dimensions(of: observation)
             try await drag(from: (1, size.height * 0.5), to: (size.width * 0.75, size.height * 0.5), seconds: 0.25)
@@ -110,7 +129,7 @@ extension RunnerClient: PhoneControl {
             throw RunnerError.notAPhoneAction("confirm")
         case .say:
             throw RunnerError.notAPhoneAction("say")
-        case .ask, .repeatEvery, .closeApps, .turnOff:
+        case .ask, .repeatEvery, .closeApps, .turnOff, .play:
             throw RunnerError.notAPhoneAction("\(action)")
         case .done:
             throw RunnerError.notAPhoneAction("done")

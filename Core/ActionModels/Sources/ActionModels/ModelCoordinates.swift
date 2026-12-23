@@ -32,6 +32,21 @@ public enum ModelCoordinates: Sendable, Equatable {
         case .drag(let fromX, let fromY, let toX, let toY):
             return .drag(fromX: points(fromX, extent: width), fromY: points(fromY, extent: height),
                          toX: points(toX, extent: width), toY: points(toY, extent: height))
+        case .fingers(let paths, let seconds):
+            return .fingers(paths.map {
+                FingerPath(fromX: points($0.fromX, extent: width), fromY: points($0.fromY, extent: height),
+                           toX: points($0.toX, extent: width), toY: points($0.toY, extent: height))
+            }, seconds: seconds)
+        case .play(let game):
+            func screen(_ area: ScreenArea) -> ScreenArea {
+                ScreenArea(left: points(area.left, extent: width), top: points(area.top, extent: height),
+                           right: points(area.right, extent: width), bottom: points(area.bottom, extent: height))
+            }
+            switch game {
+            case .chess: return action
+            case .ticTacToe(let area, let cells): return .play(.ticTacToe(screen(area), cells: cells))
+            case .connectFour(let area, let cells): return .play(.connectFour(screen(area), cells: cells))
+            }
         default:
             return action
         }
@@ -48,6 +63,23 @@ public enum ModelCoordinates: Sendable, Equatable {
             let from = fromScreen(x: fromX, y: fromY, width: width, height: height)
             let to = fromScreen(x: toX, y: toY, width: width, height: height)
             return .drag(fromX: from.x.rounded(), fromY: from.y.rounded(), toX: to.x.rounded(), toY: to.y.rounded())
+        case .fingers(let paths, let seconds):
+            return .fingers(paths.map {
+                let from = fromScreen(x: $0.fromX, y: $0.fromY, width: width, height: height)
+                let to = fromScreen(x: $0.toX, y: $0.toY, width: width, height: height)
+                return FingerPath(fromX: from.x.rounded(), fromY: from.y.rounded(), toX: to.x.rounded(), toY: to.y.rounded())
+            }, seconds: seconds)
+        case .play(let game):
+            func own(_ area: ScreenArea) -> ScreenArea {
+                let from = fromScreen(x: area.left, y: area.top, width: width, height: height)
+                let to = fromScreen(x: area.right, y: area.bottom, width: width, height: height)
+                return ScreenArea(left: from.x.rounded(), top: from.y.rounded(), right: to.x.rounded(), bottom: to.y.rounded())
+            }
+            switch game {
+            case .chess: return action
+            case .ticTacToe(let area, let cells): return .play(.ticTacToe(own(area), cells: cells))
+            case .connectFour(let area, let cells): return .play(.connectFour(own(area), cells: cells))
+            }
         default:
             return action
         }
