@@ -8,6 +8,7 @@ struct VoiceView: View {
     @EnvironmentObject private var session: SessionController
     @AppStorage(MicCapture.clearVoiceKey) private var clearVoice = true
     @AppStorage(Speaker.key) private var speaksAnswers = true
+    @AppStorage(VoiceVolume.key) private var voiceVolume = 1.0
     @AppStorage(Patience.key) private var patience = Patience.normal
     @State private var showingActions = false
 
@@ -55,6 +56,18 @@ struct VoiceView: View {
                         SettingRow(symbol: "speaker.wave.2.fill", title: "Speak answers", detail: "Reads out its questions and answers") {
                             Toggle("Speak answers", isOn: $speaksAnswers).labelsHidden().tint(Theme.toggle)
                         }
+                        RowDivider()
+                        SettingRow(symbol: "speaker.plus.fill", title: "Voice volume", detail: "Or press the volume buttons while it speaks") {
+                            Text("\(Int((voiceVolume * 100).rounded()))%")
+                                .font(.yq(14, .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.quiet)
+                        }
+                        Slider(value: $voiceVolume, in: VoiceVolume.range)
+                            .tint(Theme.toggle)
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, 16)
+                            .accessibilityLabel("Voice volume")
                     }
                     .arrives(4)
                 }

@@ -35,6 +35,9 @@ final class MicCapture {
     private var buffers = 0
     private var latestLevel: Float = 0
 
+    /// Whether Apple's voice processing is at work now.
+    var isClear: Bool { engine?.inputNode.isVoiceProcessingEnabled ?? false }
+
     /// Monotonic across tap replacements, so the monitor can detect a stalled replacement.
     var stats: (buffers: Int, level: Float) {
         lock.lock(); defer { lock.unlock() }

@@ -97,6 +97,7 @@ final class SessionController: ObservableObject {
     private var hasWorked = false
 
     private init() {
+        speaker.systemTurnsVoice = { [weak self] in self?.mic.isClear != true }
         NotificationCenter.default.addObserver(forName: .stardiveStopRequested, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.stop() }
         }
@@ -590,6 +591,7 @@ final class SessionController: ObservableObject {
     }
 
     private func follow(_ loop: AgentLoop) {
+        speaker.begin()
         work.append(Task { [weak self] in
             for await status in loop.statuses {
                 guard !Task.isCancelled else { break }

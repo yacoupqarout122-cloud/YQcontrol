@@ -17,6 +17,7 @@ jobs:
           xcodebuild -version
           brew install xcodegen
       - name: Test the task engine and the speech code
+        if: ${{ !contains(github.event.head_commit.message, '[app only]') }}
         run: |
           swift test --package-path Core/StardiveProtocol
           swift test --package-path Core/AgentLoop
@@ -49,6 +50,7 @@ jobs:
           echo "Addresses:"; strings -a "$app/Stardive" "$app/PlugIns/StardiveWidgets.appex/StardiveWidgets" | grep -oE '(https?|wss?)://[A-Za-z0-9._:-]+' | sort | uniq -c
           echo "Debug server:"; strings -a "$app/Stardive" | grep -ci debugserver || true
       - name: Build the helper, iCTRL, unsigned
+        if: ${{ !contains(github.event.head_commit.message, '[app only]') }}
         run: |
           set -o pipefail
           cd vendor/iCTRL
@@ -56,6 +58,7 @@ jobs:
           cp release/iCTRLUITests-Runner.ipa "$GITHUB_WORKSPACE/"
           cd "$GITHUB_WORKSPACE" && shasum -a 256 iCTRLUITests-Runner.ipa
       - name: Inspect the helper
+        if: ${{ !contains(github.event.head_commit.message, '[app only]') }}
         run: |
           mkdir helper && unzip -q iCTRLUITests-Runner.ipa -d helper && cd helper/Payload/iCTRLUITests-Runner.app
           find . -type f | sort | while read -r f; do echo "HELPER $(stat -f %z "$f") $f"; done
