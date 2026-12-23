@@ -69,6 +69,11 @@ with a joystick and a camera. iCTRL measured the screen once and always sent tou
 picture of the whole screen tells whether the app in front lies on its side, the coordinate space follows, and touches
 are sent with the app's orientation (`iCTRLUITests/ScreenTurn.swift`). On an upright screen nothing is different.
 
+A finger may have its own `start` and `seconds`, such as a jump while walking. With `goes_on: true` the call returns at
+once and the fingers go on (`iCTRLUITests/Hands.swift`), so that pictures can be taken meanwhile; `clear: true` forgets
+those that haven't begun. The system refuses a second set of touches while one is going on (measured with
+`tools/TouchLab`), so every other method that touches the screen first waits until the fingers have lifted.
+
 ## Signed builds
 
 Xcode can select a provisioning profile that disappears before it gets embedded in the

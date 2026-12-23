@@ -97,7 +97,10 @@ extension RunnerClient: PhoneControl {
             try await drag(from: (fromX, fromY), to: (toX, toY), seconds: 0.6)
         case .fingers(let paths, let seconds):
             let fingers = paths.map { path in
-                JSONValue.object(["from": .array([.number(path.fromX), .number(path.fromY)]), "to": .array([.number(path.toX), .number(path.toY)])])
+                var finger: [String: JSONValue] = ["from": .array([.number(path.fromX), .number(path.fromY)]), "to": .array([.number(path.toX), .number(path.toY)])]
+                if path.start > 0 { finger["start"] = .number(path.start) }
+                if let own = path.seconds { finger["seconds"] = .number(own) }
+                return JSONValue.object(finger)
             }
             do {
                 _ = try await call("touch_paths", ["fingers": .array(fingers), "seconds": .number(seconds), "goes_on": true], timeout: seconds + 20)

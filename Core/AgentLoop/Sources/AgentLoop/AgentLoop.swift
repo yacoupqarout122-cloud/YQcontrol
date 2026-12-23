@@ -1361,6 +1361,12 @@ public actor AgentLoop {
             let touched = observation.target(of: action)
             return StepPlace(app: observation.appBundleID, isPrivate: touched?.isKey == true || touched?.isTextInput == true && touched?.kind == "SecureTextField")
         }
+        if let until = assignment?.game?.fingersUntil, actions.first?.isWalk != true {
+            // Two sets of touches at once aren't possible: this one waits until the fingers have lifted.
+            let left = until.timeIntervalSince(clock.now())
+            if left > 0 { try await clock.sleep(seconds: left) }
+            assignment?.game?.fingersUntil = nil
+        }
         let began = clock.now()
         if let asked = assignment?.game?.askedAt {
             let took = began.timeIntervalSince(asked), usual = assignment?.game?.answerTime ?? took
@@ -1559,6 +1565,10 @@ private struct GameSession {
     var grid: GameGrid?
 
     var context: GameContext { GameContext(name: name, notes: notes, effect: effect, controls: controls, grid: grid, goesOn: goesOn) }
+}
+
+private extension Action {
+    var isWalk: Bool { if case .fingers = self { true } else { false } }
 }
 
 /// Where a step was done.

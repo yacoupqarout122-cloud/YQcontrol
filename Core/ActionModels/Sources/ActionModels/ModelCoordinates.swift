@@ -35,7 +35,7 @@ public enum ModelCoordinates: Sendable, Equatable {
         case .fingers(let paths, let seconds):
             return .fingers(paths.map {
                 FingerPath(fromX: points($0.fromX, extent: width), fromY: points($0.fromY, extent: height),
-                           toX: points($0.toX, extent: width), toY: points($0.toY, extent: height))
+                           toX: points($0.toX, extent: width), toY: points($0.toY, extent: height), start: $0.start, seconds: $0.seconds)
             }, seconds: seconds)
         case .control(let control):
             return .control(GameControl(name: control.name, x: points(control.x, extent: width), y: points(control.y, extent: height)))
@@ -73,7 +73,7 @@ public enum ModelCoordinates: Sendable, Equatable {
             return .fingers(paths.map {
                 let from = fromScreen(x: $0.fromX, y: $0.fromY, width: width, height: height)
                 let to = fromScreen(x: $0.toX, y: $0.toY, width: width, height: height)
-                return FingerPath(fromX: from.x.rounded(), fromY: from.y.rounded(), toX: to.x.rounded(), toY: to.y.rounded())
+                return FingerPath(fromX: from.x.rounded(), fromY: from.y.rounded(), toX: to.x.rounded(), toY: to.y.rounded(), start: $0.start, seconds: $0.seconds)
             }, seconds: seconds)
         case .control(let control):
             let point = fromScreen(x: control.x, y: control.y, width: width, height: height)

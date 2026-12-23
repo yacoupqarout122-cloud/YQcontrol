@@ -117,6 +117,7 @@ public enum SystemPanel: String, Sendable, Codable, CaseIterable {
 ///     close_apps                closes every app, this one and its helper last
 ///     turn_off                  the same, asked for as "turn yourself off"
 ///     stick <x1> <y1> <x2> <y2> <seconds>   a finger goes from one point to another and stays there
+///           ... tap <x> <y> <at>       and another finger taps meanwhile, `at` seconds after the beginning
 ///     both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   the same with two fingers at once
 ///     play <game> ...           plays a game; see `BoardGame`
 ///     note "<what was learned>"  something worth knowing the next time this game is played
@@ -199,7 +200,7 @@ public protocol PhoneControl: Sendable {
     func perform(taps: [Action], decidedFrom observation: Observation) async throws
 
     /// Whether `fingers` go on by themselves after `perform` has returned, so that the screen can be read
-    /// and touched meanwhile. Those sent while others are down follow them.
+    /// meanwhile. Everything else that touches the screen, other fingers too, waits until they have lifted.
     var fingersGoOn: Bool { get async }
 
     /// Forgets the fingers that are waiting for their turn. The ones that are down lift by themselves.

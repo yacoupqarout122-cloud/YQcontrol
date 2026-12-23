@@ -47,12 +47,17 @@ public struct FingerPath: Sendable, Equatable {
     public var fromY: Double
     public var toX: Double
     public var toY: Double
+    /// When this finger comes down, in seconds from the beginning, and how long it stays; nil: to the end.
+    public var start: Double
+    public var seconds: Double?
 
-    public init(fromX: Double, fromY: Double, toX: Double, toY: Double) {
+    public init(fromX: Double, fromY: Double, toX: Double, toY: Double, start: Double = 0, seconds: Double? = nil) {
         self.fromX = fromX
         self.fromY = fromY
         self.toX = toX
         self.toY = toY
+        self.start = start
+        self.seconds = seconds
     }
 }
 

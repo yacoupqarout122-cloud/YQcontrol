@@ -77,8 +77,7 @@ public enum ActionLine {
         case .hold(let element): "hold \(element)"
         case .drag(let fromX, let fromY, let toX, let toY): "drag \(number(fromX)) \(number(fromY)) \(number(toX)) \(number(toY))"
         case .fingers(let paths, let seconds):
-            (paths.count == 1 ? "stick " : "both ") + paths.map { "\(number($0.fromX)) \(number($0.fromY)) \(number($0.toX)) \(number($0.toY))" }.joined(separator: " ")
-                + " \(number(seconds))"
+            fingers(paths, seconds)
         case .play(let game): format(game)
         case .note(let text): "note \(quote(text))"
         case .control(let control): "button \(quote(control.name)) \(number(control.x)) \(number(control.y))"
@@ -132,12 +131,23 @@ public enum ActionLine {
         return .drag(fromX: numbers[0], fromY: numbers[1], toX: numbers[2], toY: numbers[3])
     }
 
-    /// Four numbers for each finger, then the seconds they stay down.
+    /// How long a tap within a stick lasts.
+    private static let tapTime = 0.12
+
+    /// Four numbers for each finger, then the seconds they stay down, then taps meanwhile.
     private static func fingers(_ argument: Substring, count: Int) -> Action? {
         let numbers = argument.matches(of: numberPattern).compactMap { Double($0.output) }
-        guard numbers.count == count * 4 + 1, let first = argument.first, first.isNumber || "-[<".contains(first), numbers[count * 4] > 0 else { return nil }
+        let own = count * 4 + 1, extra = numbers.count - own
+        guard extra >= 0, extra % 3 == 0, extra <= 9, let first = argument.first, first.isNumber || "-[<".contains(first), numbers[own - 1] > 0,
+              extra == 0 || argument.lowercased().contains("tap") else { return nil }
+        let seconds = min(max(numbers[own - 1], 0.1), 10)
         let paths = (0..<count).map { FingerPath(fromX: numbers[$0 * 4], fromY: numbers[$0 * 4 + 1], toX: numbers[$0 * 4 + 2], toY: numbers[$0 * 4 + 3]) }
-        return .fingers(paths, seconds: min(max(numbers[count * 4], 0.1), 10))
+        // "... tap 380 820 1.2": a short touch while the others stay.
+        let taps = stride(from: own, to: numbers.count, by: 3).map {
+            FingerPath(fromX: numbers[$0], fromY: numbers[$0 + 1], toX: numbers[$0], toY: numbers[$0 + 1],
+                       start: min(max(numbers[$0 + 2], 0), max(seconds - tapTime, 0)), seconds: min(tapTime, seconds))
+        }
+        return .fingers(paths + taps, seconds: seconds)
     }
 
     /// `play chess white`, `play chess black "<FEN>"`, `play tic_tac_toe 20 300 420 700 "M..T....."`.
@@ -161,6 +171,13 @@ public enum ActionLine {
         case "connectfour", "connect": return .play(.connectFour(area, cells: text))
         default: return nil
         }
+    }
+
+    private static func fingers(_ paths: [FingerPath], _ seconds: Double) -> String {
+        let staying = paths.filter { $0.seconds == nil }, taps = paths.filter { $0.seconds != nil }
+        return (staying.count == 1 ? "stick " : "both ")
+            + staying.map { "\(number($0.fromX)) \(number($0.fromY)) \(number($0.toX)) \(number($0.toY)) " }.joined()
+            + number(seconds) + taps.map { " tap \(number($0.fromX)) \(number($0.fromY)) \(number($0.start))" }.joined()
     }
 
     /// `button "jump" 380 820`.

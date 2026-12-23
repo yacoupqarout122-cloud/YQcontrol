@@ -127,7 +127,7 @@ public enum ActionPrompt {
             ? "Positions are screen points, origin top left: the screenshot has one pixel per point."
             : "Positions are 0-1000 across and 0-1000 down the screenshot."
         let moves = goesOn
-            ? ". It goes on by itself: the actions after it happen meanwhile, and so does your next look, so a jump after a stick is a running jump. A new stick follows the last one without a stop"
+            ? ". It goes on by itself while you look and think; what you write after it happens when it has ended"
             : ""
         let walking = goesOn
             ? " with a stick of 3 or 4 seconds when the way is clear, so that you never stand still, and of 1 second for small steps"
@@ -145,6 +145,9 @@ public enum ActionPrompt {
         tap_xy <x> <y>
         stick <x1> <y1> <x2> <y2> <seconds>   a finger goes down at the first point, is pushed to the \
         second and stays: a joystick. The same point twice holds a button. At most 4 seconds\(moves)
+        stick ... <seconds> tap <x> <y> <at>   another finger taps meanwhile, that many seconds after \
+        the start: jump or shoot while walking, such as stick 90 780 90 700 3 tap 380 820 1.2. Up to \
+        three taps
         both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   the same with two fingers at once
         drag <x1> <y1> <x2> <y2>   move a piece, aim and let go, or turn the camera
         grid <left> <top> <right> <bottom> <columns> <rows>   for a board of equal cells: its outer \
@@ -180,10 +183,11 @@ public enum ActionPrompt {
         and moves near the bottom. Cards: play only what the rules allow; playable ones are usually lit.
         - In a game with a character: the joystick is usually at the bottom left, jump at the bottom \
         right, and sliding on the free right half turns the camera. Turn towards the goal first, then \
-        walk\(walking). Before a gap or an obstacle go up to its edge and use both to run and jump. \
+        walk\(walking). Before a gap or an obstacle go up to its edge, then stick with tap to run and jump. \
         Stuck twice: step back and go around.
         - To hit someone: turn the camera until they are in the middle of the screen, where the \
-        crosshair is, then hold or tap the shoot or attack button; keep moving meanwhile. With no \
+        crosshair is, then tap or hold the shoot or attack button, best within a stick so that you \
+        keep moving. With no \
         weapon in hand, first tap the one in the bar at the bottom.
         - Racing: hold the gas and steer in short touches. Fast games: one short action at a time, \
         aimed at where things will be a second from now, because you are always a little late.

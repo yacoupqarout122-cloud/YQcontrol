@@ -387,6 +387,9 @@ class ActionHandler {
 
     /// Interactions refused while a system alert covers the app, unless aimed
     /// by raw coordinates (see systemAlertBlocks).
+    /// YQcontrol addition (vendor/VENDORED.md): everything that touches the screen, but `touch_paths`.
+    private static let touchingMethods = uiActionMethods.union(["tap_points", "press_button", "clear_apps", "type", "clear_text", "find_and_tap", "home", "launch_app"])
+
     private static let uiActionMethods: Set<String> = [
         "tap", "double_tap", "long_press", "swipe", "scroll", "drag",
         "page", "page_down", "page_up", "collect",
@@ -423,6 +426,8 @@ class ActionHandler {
     }
 
     func dispatch(method: String, params: [String: JSONValue]?) -> ([String: JSONValue]?, JSONRPCError?) {
+        // YQcontrol addition (vendor/VENDORED.md): no touch begins while the fingers of `touch_paths` are down.
+        if Self.touchingMethods.contains(method) { Hands.shared.rest() }
         // Stardive addition (vendor/VENDORED.md): bare taps, with none of the reads below.
         if method == "tap_points" { return tapPoints(params) }
         // YQcontrol additions (vendor/VENDORED.md).
@@ -1860,9 +1865,17 @@ class ActionHandler {
         return turned
     }
 
-    /// YQcontrol addition (vendor/VENDORED.md). Puts one to five fingers down together, pushes each from
-    /// `from` to `to` and keeps them there until `seconds` have passed: a joystick and a camera at once.
+    /// YQcontrol addition (vendor/VENDORED.md). Puts one to five fingers down, pushes each from `from` to
+    /// `to` and keeps them there until `seconds` have passed: a joystick and a camera at once. A finger
+    /// may come later (`start`) and stay shorter (`seconds` of its own), such as a jump while walking.
+    ///
+    /// With `goes_on` this returns at once and the fingers go on by themselves, after those that are down
+    /// already. `clear` forgets the ones that haven't begun.
     private func touchPaths(_ params: [String: JSONValue]?) -> ([String: JSONValue]?, JSONRPCError?) {
+        if params?["clear"]?.boolValue == true { Hands.shared.clear() }
+        if params?["fingers"] == nil, params?["clear"] != nil {
+            return (["message": .string("Nothing is waiting"), "goes_on": .bool(true), "busy": .bool(Hands.shared.isBusy)], nil)
+        }
         guard case .array(let raw)? = params?["fingers"], (1...5).contains(raw.count) else {
             return (nil, JSONRPCError(code: -32602, message: "touch_paths requires fingers: [{from: [x, y], to: [x, y]}, …], 1 to 5 of them", data: nil))
         }
@@ -1879,9 +1892,16 @@ class ActionHandler {
             for end in [from, to] {
                 if let err = validateCoordinate(x: end.x, y: end.y, context: "touch_paths") { return (nil, err) }
             }
-            record.add(ScreenTurn.finger(from: from, to: to, seconds: seconds))
+            let start = min(max(finger["start"]?.doubleValue ?? 0, 0), seconds - 0.05)
+            let own = min(max(finger["seconds"]?.doubleValue ?? seconds, 0.05), seconds - start)
+            record.add(ScreenTurn.finger(from: from, to: to, start: start, seconds: own))
         }
         lastTapTarget = nil
+        if params?["goes_on"]?.boolValue == true {
+            Hands.shared.add(record)
+            return (["message": .string("\(raw.count) finger(s) for \(seconds)s, going on"), "count": .int(raw.count), "goes_on": .bool(true)], nil)
+        }
+        Hands.shared.rest()
         if let raised = ObjCException.catching({ _ = try? record.synthesize() }) {
             return (nil, .serverError("touch_paths failed: \(raised)"))
         }
