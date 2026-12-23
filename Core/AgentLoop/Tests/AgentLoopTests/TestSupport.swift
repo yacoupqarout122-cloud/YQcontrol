@@ -1,3 +1,5 @@
+// Modified for YQcontrol (2026): a steadier fake model.
+
 import Foundation
 import XCTest
 import StardiveProtocol
@@ -306,7 +308,14 @@ final class FakeModel: ActionModel, @unchecked Sendable {
         requests.append(request)
         let steps = lock.withLock { replies.isEmpty ? [Step.fail("no reply scripted for call \(index)")] : replies.removeFirst() }
         return AsyncThrowingStream { output in
-            let writer = Task {
+            // Before the writer starts: set on a stream that has already finished, it would be called at
+            // once and take the finished reply for a cancelled one.
+            let writer = Writer()
+            output.onTermination = { reason in
+                if case .cancelled = reason { self.cancelledCalls.append(index) }
+                writer.cancel()
+            }
+            writer.run(Task {
                 for step in steps {
                     switch step {
                     case .emit(let action):
@@ -325,11 +334,22 @@ final class FakeModel: ActionModel, @unchecked Sendable {
                 }
                 output.yield(.finished(Self.timing))
                 output.finish()
-            }
-            output.onTermination = { reason in
-                if case .cancelled = reason { self.cancelledCalls.append(index) }
-                writer.cancel()
-            }
+            })
+        }
+    }
+
+    /// A task that can be cancelled before it is known.
+    private final class Writer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: Task<Void, Never>?
+        private var isCancelled = false
+
+        func run(_ task: Task<Void, Never>) {
+            if lock.withLock({ self.task = task; return isCancelled }) { task.cancel() }
+        }
+
+        func cancel() {
+            lock.withLock { isCancelled = true; return task }?.cancel()
         }
     }
 }
