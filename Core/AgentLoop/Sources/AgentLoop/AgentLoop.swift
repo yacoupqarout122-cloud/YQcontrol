@@ -794,7 +794,9 @@ public actor AgentLoop {
         if touched, let before = assignment?.game?.picture, let picture {
             assignment?.game?.effect = PictureChange.describe(before, picture)
         } else {
-            assignment?.game?.effect = touched || (assignment?.game?.looks ?? 0) <= 1 ? "" : "you made no move"
+            // Read first: both at once is a crash.
+            let isFirst = (assignment?.game?.looks ?? 0) <= 1
+            assignment?.game?.effect = touched || isFirst ? "" : "you made no move"
         }
         assignment?.game?.picture = picture
         return next
