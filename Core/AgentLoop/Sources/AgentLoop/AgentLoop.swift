@@ -1082,7 +1082,7 @@ public actor AgentLoop {
                     case .handedBack(let reason):
                         record(CompletedStep(action: action, outcome: reason), for: turn.assignmentID)
                         turn.handBacks += 1
-                        guard turn.handBacks <= 6 else { throw TaskFailure.stuck("\(game.title): \(reason)") }
+                        guard turn.handBacks <= 4 else { throw TaskFailure.stuck("\(game.title): \(reason)") }
                         return .lookAgain(afterTouching: true)
                     }
                 case .confirm(let what):

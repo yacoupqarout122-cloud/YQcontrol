@@ -247,7 +247,7 @@ struct GamePlayer: Sendable {
                     }
                     var result = Waited.nothing
                     let a = game.cell(of: from), b = game.cell(of: to)
-                    for attempt in 0..<(isSure ? 4 : 2) where result == .nothing {
+                    for attempt in 0..<(isSure ? 3 : 2) where result == .nothing {
                         let start = frame.centre(of: a), end = frame.centre(of: b)
                         if attempt == 1 {
                             // Some boards want the piece dragged.
@@ -277,7 +277,7 @@ struct GamePlayer: Sendable {
                     }
                     if result == .nothing {
                         failures += 1
-                        if failures >= 3 {
+                        if failures >= 2 {
                             return .handedBack("the board shows \(game.now.fen) and doesn't take the move \(move); look at the screen: the game may be over, "
                                 + "need a button pressed first, or it may be the other side's turn")
                         }
@@ -289,7 +289,7 @@ struct GamePlayer: Sendable {
                         if game.me != game.bottom {
                             // I was told the wrong side: the user's is the one at the bottom.
                             asWhite = game.bottom == .white
-                        } else if !isSure || failures > 1 {
+                        } else if !isSure {
                             // Perhaps it is the other side's turn.
                             await report("Chess · waiting for the other side")
                             _ = try await wait(20, whileShowing: old) { _ in false }

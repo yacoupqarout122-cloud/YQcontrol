@@ -350,19 +350,19 @@ public enum GridVision {
     /// lines stand out there.
     private static func fit(_ jumps: [Double], start: Double, cell: Double, count: Int) -> (Double, Double)? {
         guard cell >= 10, count >= 2 else { return nil }
-        // Cells may have a gap between them, with a line on each side of it: both count for its middle.
-        let reach = max(1, Int(cell * 0.12))
+        // Cells may have a gap between them, with a line on each side of it: anywhere near its middle both count.
+        let reach = max(2, Int(cell * 0.14))
         let blurred = jumps.indices.map { place -> Double in
             var sum = 0.0
-            for off in -reach...reach where jumps.indices.contains(place + off) { sum += jumps[place + off] * Double(reach + 1 - abs(off)) }
-            return sum / Double(reach + 1)
+            for off in -reach...reach where jumps.indices.contains(place + off) { sum += jumps[place + off] }
+            return sum / 2
         }
         func value(_ place: Double) -> Double {
             let place = min(max(place, 0), Double(blurred.count - 2)), low = Int(place)
             return blurred[low] + (blurred[low + 1] - blurred[low]) * (place - Double(low))
         }
         let middle = start + cell * Double(count) / 2
-        var best: (score: Double, on: Double, off: Double, start: Double, cell: Double)?
+        var tried: [(score: Double, on: Double, off: Double, shift: Double, cell: Double)] = []
         for percent in stride(from: -10.0, through: 10, by: 0.25) {
             let size = cell * (1 + percent / 100)
             for shift in stride(from: -cell * 0.45, through: cell * 0.45, by: 0.5) {
@@ -372,13 +372,16 @@ public enum GridVision {
                 for half in 0..<count { off += value(from + (Double(half) + 0.5) * size) }
                 on /= Double(count - 1)
                 off /= Double(count)
-                // Of two that fit alike, the one nearer to where the board was said to be.
-                let score = (on - off) * (1 - 0.1 * abs(shift) / cell - 0.004 * abs(percent))
-                if best == nil || score > best!.score { best = (score, on, off, from, size) }
+                tried.append((on - off, on, off, shift, size))
             }
         }
-        guard let best, best.on > 8, best.on > best.off * 1.8 else { return nil }
-        return (best.start, best.cell)
+        // Of two places that fit alike, the one nearer to where the board was said to be.
+        guard let best = tried.max(by: { $0.score * (1 - 0.1 * abs($0.shift) / cell) < $1.score * (1 - 0.1 * abs($1.shift) / cell) }),
+              best.on > 8, best.on > best.off * 1.6 else { return nil }
+        // A whole range fits as well as the best; the truth is in its middle.
+        let alike = tried.filter { $0.score >= best.score * 0.97 && abs($0.shift - best.shift) <= Double(2 * reach) }
+        let shift = alike.reduce(0) { $0 + $1.shift } / Double(alike.count), size = alike.reduce(0) { $0 + $1.cell } / Double(alike.count)
+        return (middle + shift - size * Double(count) / 2, size)
     }
 
     /// The colour in the middle of each cell.
