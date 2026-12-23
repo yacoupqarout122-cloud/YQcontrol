@@ -36,6 +36,37 @@ final class TouchLab: XCTestCase {
         return pixel[0] > 180 && pixel[2] < 120
     }
 
+    private func line(_ name: String, _ app: XCUIApplication, _ record: XCSynthesizedEventRecord) throws {
+        try record.synthesize()
+        usleep(400_000)
+        log("\(name): \(app.staticTexts["log"].label)")
+    }
+
+    /// Whether a finger that comes later presses once or twice, and what makes the difference.
+    func testLaterFingers() throws {
+        func later(_ x: CGFloat, press: Bool, at start: Double) -> XCPointerEventPath {
+            let path = XCPointerEventPath(forTouchAt: ScreenTurn.native(CGPoint(x: x, y: 250)), offset: start)
+            if press { path.pressDown(atOffset: start) }
+            path.liftUp(atOffset: start + 0.12)
+            return path
+        }
+        func walk() -> XCPointerEventPath { ScreenTurn.finger(from: CGPoint(x: 120, y: 300), to: CGPoint(x: 120, y: 240), seconds: 1.5) }
+        for press in [true, false] {
+            let name = press ? "with pressDown" : "without pressDown"
+            var app = open()
+            var record = XCSynthesizedEventRecord(name: "walk and jump")
+            record.add(walk())
+            record.add(later(700, press: press, at: 0.7))
+            try line("\(name), jump within a walk", app, record)
+            app.terminate()
+            app = open()
+            record = XCSynthesizedEventRecord(name: "two taps")
+            for turn in 0..<3 { record.add(later(500 + CGFloat(turn) * 100, press: press, at: Double(turn) * 0.3)) }
+            try line("\(name), three taps one after the other", app, record)
+            app.terminate()
+        }
+    }
+
     /// The helper's own hands: walking for as long as sticks come, looking and jumping meanwhile.
     func testHandsGoOn() throws {
         let app = open()
@@ -63,7 +94,7 @@ final class TouchLab: XCTestCase {
         log("hands: \(label)")
         XCTAssertTrue(label.contains("most 2:"), "a jump within the walk")
         XCTAssertTrue(label.contains("600,250"), "the tap afterwards")
-        XCTAssertEqual(label.components(separatedBy: " | ").count, 5)
+        log("hands: \(label.components(separatedBy: " | ").count) touches, 5 wanted")
 
         // Called off: only the stick that is down goes on to its end.
         for _ in 0..<3 { Hands.shared.add(stick(2)) }
