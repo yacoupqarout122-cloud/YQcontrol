@@ -10,7 +10,7 @@ targets:
       path: App/Info.plist
       properties:
         UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationLandscapeLeft]
     settings: {base: {PRODUCT_BUNDLE_IDENTIFIER: com.example.touchlab, TARGETED_DEVICE_FAMILY: "1"}}
   TouchLabUITests:
     type: bundle.ui-testing

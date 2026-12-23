@@ -1,5 +1,6 @@
 #import <XCTest/XCTest.h>
 #import <UIKit/UIKit.h>
+#import "ObjCException.h"
 NS_ASSUME_NONNULL_BEGIN
 @class XCPointerEventPath;
 @interface XCSynthesizedEventRecord : NSObject

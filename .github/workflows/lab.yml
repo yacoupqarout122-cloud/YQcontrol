@@ -13,4 +13,4 @@ jobs:
           brew install xcodegen >/dev/null; xcodegen generate
           id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; p=[x['udid'] for r in sorted(d) if 'iOS-27' in r for x in d[r] if x['name'].startswith('iPhone') and x['name'].endswith(' Pro')]; print(p[-1])")
           xcodebuild test -project TouchLab.xcodeproj -scheme TouchLab -destination "id=$id" -derivedDataPath DD > lab.log 2>&1 || true
-          grep -E "LAB |error:|Executed" lab.log || tail -60 lab.log
+          grep -E "LAB |error:|Test Case.*(passed|failed)|Executed" lab.log || tail -60 lab.log

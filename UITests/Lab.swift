@@ -1,32 +1,34 @@
+// Added for YQcontrol (2026). Uses the helper's own ScreenTurn.swift.
 import XCTest
-final class Lab: XCTestCase {
-    func say(_ s: String) { print("LAB " + s) }
-    func finger(_ a: CGPoint, _ b: CGPoint, _ start: Double, _ hold: Double) -> XCPointerEventPath {
-        let p = XCPointerEventPath(forTouchAt: a, offset: start); p.pressDown(atOffset: start)
-        for i in 1...10 { let t = Double(i) / 10, e = t * t * t * (10 - 15 * t + 6 * t * t)
-            p.move(to: CGPoint(x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e), atOffset: start + 0.25 * t) }
-        p.liftUp(atOffset: start + hold); return p }
-    func orientation(_ a: XCUIApplication) -> Int { (a.value(forKey: "interfaceOrientation") as? NSNumber)?.intValue ?? -1 }
-    func testLab() throws {
-        let app = XCUIApplication(); app.launch()
-        let log = app.staticTexts["log"]; XCTAssert(log.waitForExistence(timeout: 20))
-        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for (n, a) in [("app", app), ("springboard", board)] { say("\(n) frame \(a.frame) orientation \(orientation(a))") }
-        let shot = XCUIScreen.main.screenshot().image
-        say("shot size \(shot.size) scale \(shot.scale) imageOrientation \(shot.imageOrientation.rawValue) pixels \(shot.cgImage!.width)x\(shot.cgImage!.height)")
-        say("device orientation \(XCUIDevice.shared.orientation.rawValue)")
-        say("has orientation init \(XCSynthesizedEventRecord.instancesRespond(to: NSSelectorFromString("initWithName:interfaceOrientation:")))")
-        func run(_ name: String, _ r: XCSynthesizedEventRecord) {
-            r.add(finger(CGPoint(x: 120, y: 300), CGPoint(x: 120, y: 240), 0, 1.5))
-            r.add(finger(CGPoint(x: 600, y: 200), CGPoint(x: 700, y: 200), 0.4, 0.8))
-            do { try r.synthesize() } catch { say("\(name) error \(error)") }
-            usleep(400_000); say("\(name) -> \(log.label)")
-            app.terminate(); app.launch(); _ = log.waitForExistence(timeout: 20)
+
+final class TouchLab: XCTestCase {
+    private func log(_ text: String) { print("LAB " + text) }
+
+    /// A thumb on the joystick and another one turning the camera, on both sides a phone can lie on.
+    func testWalksAndTurnsTheCameraAtOnce() throws {
+        for (device, name) in [(UIDeviceOrientation.landscapeLeft, "left"), (.landscapeRight, "right")] {
+            let app = XCUIApplication()
+            XCUIDevice.shared.orientation = device
+            app.launch()
+            let text = app.staticTexts["log"]
+            XCTAssert(text.waitForExistence(timeout: 20))
+            sleep(1)
+            let picture = XCUIScreen.main.screenshot().image
+            XCTAssertGreaterThan(picture.size.width, picture.size.height, "the picture shows that the screen is wide")
+            ScreenTurn.current = ScreenTurn.side(of: app)
+            ScreenTurn.size = picture.size
+            log("phone on its \(name) side: orientation \(ScreenTurn.current.rawValue), \(Int(picture.size.width))x\(Int(picture.size.height))")
+
+            let record = XCSynthesizedEventRecord(name: "walk and look")
+            record.add(ScreenTurn.finger(from: CGPoint(x: 120, y: 300), to: CGPoint(x: 120, y: 240), seconds: 1.5))
+            record.add(ScreenTurn.finger(from: CGPoint(x: 600, y: 200), to: CGPoint(x: 700, y: 200), start: 0.4, seconds: 0.8))
+            try record.synthesize()
+            usleep(500_000)
+            log(text.label)
+            XCTAssertTrue(text.label.contains("most 2:"), "two fingers at the same time")
+            XCTAssertTrue(text.label.contains("600,200>700,2"), "the camera finger")
+            XCTAssertTrue(text.label.contains("120,300>120,2"), "the joystick finger")
+            app.terminate()
         }
-        run("plain", XCSynthesizedEventRecord(name: "a"))
-        run("with app orientation", XCSynthesizedEventRecord(name: "b", interfaceOrientation: UIInterfaceOrientation(rawValue: orientation(app))!))
-        run("with portrait", XCSynthesizedEventRecord(name: "c", interfaceOrientation: .portrait))
-        app.coordinate(withNormalizedOffset: .init(dx: 0, dy: 0)).withOffset(.init(dx: 150, dy: 250)).tap(); say("public tap at 150,250 -> \(log.label)")
-        let t = Date(); for _ in 0..<10 { _ = orientation(app) }; say("orientation read \(Date().timeIntervalSince(t) * 100) ms each")
     }
 }

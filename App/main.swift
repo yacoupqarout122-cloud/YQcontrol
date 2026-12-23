@@ -14,7 +14,7 @@ final class Pad: UIView {
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) { for x in t { live[x] = nil }; done.append("cancelled"); text.text = done.joined(separator: " | ") }
 }
 final class VC: UIViewController { override func loadView() { view = Pad() }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight } }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape } }
 final class Scene: UIResponder, UIWindowSceneDelegate { var window: UIWindow?
     func scene(_ s: UIScene, willConnectTo: UISceneSession, options: UIScene.ConnectionOptions) { let w = UIWindow(windowScene: s as! UIWindowScene); w.rootViewController = VC(); w.makeKeyAndVisible(); window = w } }
 final class Delegate: UIResponder, UIApplicationDelegate {
