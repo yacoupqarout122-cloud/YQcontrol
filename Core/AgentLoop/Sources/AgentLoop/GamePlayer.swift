@@ -139,13 +139,14 @@ struct GamePlayer: Sendable {
             }
         }
         let flipped = turned ?? seen.isFlipped ?? before?.flipped ?? (asWhite == false)
-        if let (known, isSure) = seen.position(flipped: flipped, me: side(flipped)) {
-            return (ChessGame(start: known, now: known, me: side(flipped), flipped: flipped), isSure)
-        }
+        // The AI is only asked for a FEN when the reading led nowhere, so one that fits comes first.
         if !position.isEmpty, let told = ChessPosition(fen: position) {
             for flipped in [flipped, !flipped] where ChessGame.asSeen(told, flipped: flipped) == sides {
                 return (ChessGame(start: told, now: told, me: side(flipped), flipped: flipped), false)
             }
+        }
+        if let (known, isSure) = seen.position(flipped: flipped, me: side(flipped)) {
+            return (ChessGame(start: known, now: known, me: side(flipped), flipped: flipped), isSure)
         }
         return nil
     }
@@ -286,7 +287,7 @@ struct GamePlayer: Sendable {
                         }
                         if failures >= 2 {
                             return .handedBack("the board shows \(game.now.fen) and doesn't take the move \(move); look at the screen: the game may be over, "
-                                + "need a button pressed first, or it may be the other side's turn")
+                                + "need a button pressed first, it may be the other side's turn, or a piece is read wrongly: then play chess again with the corrected FEN")
                         }
                         // Perhaps the king has moved before, and I can't know.
                         if "kK".contains(game.now.board[from] ?? " "), abs(from - to) == 2, let other = game.withoutCastling() {

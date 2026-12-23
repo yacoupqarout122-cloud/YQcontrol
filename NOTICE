@@ -17,3 +17,8 @@ Stockfish 11, copyright its authors (Core/AgentLoop/Sources/CStockfish/AUTHORS.t
 General Public License version 3 (Core/AgentLoop/Sources/CStockfish/COPYING.txt). YQcontrol added a small C interface
 (stockfish_bridge.h and .cpp) and left out main.cpp; the other files are unchanged. An app built from this repository
 contains Stockfish and is therefore, as a whole, covered by the GPLv3. The rest of the source keeps the Apache License 2.0.
+
+The reader that tells chess pieces apart (Core/AgentLoop/Sources/CPieceReader) was written and trained for YQcontrol. It
+learned from pictures drawn with the piece sets and boards of lichess (https://github.com/lichess-org/lila, authors and
+licences in its COPYING.md), some of which are for non-commercial use only; none of those pictures are in this repository or
+in the app. How it was trained is in tools/PieceTraining. The tests draw chess pieces by Colin M.L. Burnett (GPLv2 or later).
