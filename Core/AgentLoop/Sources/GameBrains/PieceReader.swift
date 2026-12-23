@@ -11,8 +11,12 @@ enum PieceReader {
 
     /// 13 numbers for each square, the higher the likelier.
     static func scores(_ image: BoardImage, _ frame: BoardFrame) -> [Float] {
-        let cells = (0..<64).flatMap { cell in
-            [frame.x + Double(cell % 8) * frame.cellWidth, frame.y + Double(cell / 8) * frame.cellHeight, frame.cellWidth, frame.cellHeight]
+        var cells: [Double] = []
+        for cell in 0..<64 {
+            cells.append(frame.x + Double(cell % 8) * frame.cellWidth)
+            cells.append(frame.y + Double(cell / 8) * frame.cellHeight)
+            cells.append(frame.cellWidth)
+            cells.append(frame.cellHeight)
         }
         var scores = [Float](repeating: 0, count: 64 * kinds)
         image.rgb.withUnsafeBufferPointer { rgb in
