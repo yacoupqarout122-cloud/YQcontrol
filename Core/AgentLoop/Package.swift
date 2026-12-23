@@ -15,7 +15,9 @@ let package = Package(
             exclude: ["COPYING.txt", "AUTHORS.txt"],
             cxxSettings: [.define("NDEBUG"), .define("IS_64BIT"), .define("USE_POPCNT")]
         ),
-        .target(name: "GameBrains", dependencies: ["CStockfish"]),
+        // A small neural network that tells chess pieces apart.
+        .target(name: "CPieceReader"),
+        .target(name: "GameBrains", dependencies: ["CStockfish", "CPieceReader"]),
         .target(name: "AgentLoop", dependencies: ["StardiveProtocol", "GameBrains"]),
         .testTarget(name: "GameBrainsTests", dependencies: ["GameBrains"]),
         .testTarget(name: "AgentLoopTests", dependencies: ["AgentLoop", "StardiveProtocol"]),

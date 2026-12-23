@@ -120,6 +120,10 @@ public enum SystemPanel: String, Sendable, Codable, CaseIterable {
 ///     both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   the same with two fingers at once
 ///     play <game> ...           plays a game; see `BoardGame`
 ///     note "<what was learned>"  something worth knowing the next time this game is played
+///     button "<name>" <x> <y>   where a fixed control of this game is, to be remembered
+///     grid <left> <top> <right> <bottom> <columns> <rows>   the board on screen is made of cells
+///     cell <column> <row>       a tap on the middle of a cell, counted from 1 at the top left
+///     move <column> <row> <column> <row>   drags from one cell to another
 ///     done "<few words>"        the instruction is complete
 public enum Action: Sendable, Equatable {
     case tap(element: Int)
@@ -148,13 +152,17 @@ public enum Action: Sendable, Equatable {
     case fingers([FingerPath], seconds: Double)
     case play(BoardGame)
     case note(String)
+    case control(GameControl)
+    case grid(GameGrid)
+    case cell(column: Int, row: Int)
+    case moveCell(fromColumn: Int, fromRow: Int, toColumn: Int, toRow: Int)
     case done(summary: String)
 
     /// Whether a `PhoneControl` performs this action. The others are handled by the loop, and
-    /// `closeApps` and `turnOff` by the app around it.
+    /// `closeApps` and `turnOff` by the app around it. The loop turns cells into taps and drags.
     public var touchesPhone: Bool {
         switch self {
-        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .play, .note, .done: false
+        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .play, .note, .control, .grid, .cell, .moveCell, .done: false
         default: true
         }
     }
@@ -189,9 +197,20 @@ public protocol PhoneControl: Sendable {
     /// them in one go does: that costs little more than one tap. Either all are sent or, when
     /// this throws, it is unknown how many were.
     func perform(taps: [Action], decidedFrom observation: Observation) async throws
+
+    /// Whether `fingers` go on by themselves after `perform` has returned, so that the screen can be read
+    /// and touched meanwhile. Those sent while others are down follow them.
+    var fingersGoOn: Bool { get async }
+
+    /// Forgets the fingers that are waiting for their turn. The ones that are down lift by themselves.
+    func letGo() async
 }
 
 public extension PhoneControl {
+    var fingersGoOn: Bool { get async { false } }
+
+    func letGo() async {}
+
     func glimpse() async throws -> Observation { try await observe(includeImage: true) }
 
     /// One at a time, for a phone with no faster way.

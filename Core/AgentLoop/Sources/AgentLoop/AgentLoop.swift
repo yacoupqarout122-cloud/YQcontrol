@@ -712,6 +712,23 @@ public actor AgentLoop {
     /// Looks, asks and acts until the model says `done`. Throws `TaskFailure` for a failure and
     /// `CancellationError` when the turn was interrupted.
     private func pursue(_ turn: inout Turn) async throws {
+        let failure: (any Error)?
+        do {
+            try await lookAskAndAct(&turn)
+            failure = nil
+        } catch {
+            failure = error
+        }
+        if turn.fingersInAnswer > 0 {
+            // Nothing that was waiting for its turn is touched any more. This turn may be cancelled, and the
+            // phone has to hear it all the same.
+            let phone = phone
+            await Task { await phone.letGo() }.value
+        }
+        if let failure { throw failure }
+    }
+
+    private func lookAskAndAct(_ turn: inout Turn) async throws {
         var observation = try await firstLook()
         var lookedAt = clock.now()
         var troubles = 0
@@ -779,17 +796,36 @@ public actor AgentLoop {
         }
     }
 
+    /// Cells of the board turned into points of the screen.
+    private func onGrid(_ action: Action) -> Action {
+        guard let grid = assignment?.game?.grid else { return action }
+        switch action {
+        case .cell(let column, let row):
+            return grid.centre(column: column, row: row).map { .tapPoint(x: $0.x, y: $0.y) } ?? action
+        case .moveCell(let fromColumn, let fromRow, let toColumn, let toRow):
+            guard let from = grid.centre(column: fromColumn, row: fromRow), let to = grid.centre(column: toColumn, row: toRow) else { return action }
+            return .drag(fromX: from.x, fromY: from.y, toX: to.x, toY: to.y)
+        default:
+            return action
+        }
+    }
+
     /// The next look at a game. There is no waiting for the picture to come to rest, which it never does
     /// in many games, and the list of controls is left out when the game has none, which saves most of
     /// the time a look takes.
     private func gameLook(after last: Observation, touched: Bool) async throws -> Observation {
-        // An ordinary move shows its effect within this time.
-        if touched { try await clock.sleep(seconds: 0.3) }
+        // An ordinary move shows its effect within this time. While a finger holds the joystick, the look
+        // comes later, just early enough for the next move to follow without a stop.
+        let left = (assignment?.game?.fingersUntil).map { $0.timeIntervalSince(clock.now()) - (assignment?.game?.answerTime ?? 1.5) - 0.4 } ?? 0
+        let rest = max(touched ? 0.3 : 0, min(left, 3))
+        if rest > 0 { try await clock.sleep(seconds: rest) }
         try Task.checkCancellation()
         let hasControls = last.elements.count > 3
         var next = try await onPhone { hasControls ? try await self.phone.observe(includeImage: true) : try await self.phone.glimpse() }
         if next.appBundleID.isEmpty { next.appBundleID = last.appBundleID }
         unsettledSince = nil
+        // A screen that was turned has its board somewhere else.
+        if next.width != last.width { assignment?.game?.grid = nil }
         let picture = next.jpeg.flatMap(config.picture)
         if touched, let before = assignment?.game?.picture, let picture {
             assignment?.game?.effect = PictureChange.describe(before, picture)
@@ -882,7 +918,12 @@ public actor AgentLoop {
         try Task.checkCancellation()
         guard try owns(turn) else { throw CancellationError() }
         var game = assignment.game?.context
-        if let name = game?.name, let known = await memory?.gameNotes(name, app: observation.appBundleID) { game?.notes = known }
+        if let name = game?.name, let memory {
+            let known = await memory.gameNotes(name, app: observation.appBundleID)
+            let controls = await memory.gameControls(name, app: observation.appBundleID, width: observation.width, height: observation.height)
+            game?.notes = known
+            if !controls.isEmpty { game?.controls = controls }
+        }
         try Task.checkCancellation()
         guard try owns(turn) else { throw CancellationError() }
         let request = ModelRequest(
@@ -891,6 +932,8 @@ public actor AgentLoop {
             sentenceUnfinished: early, continuesTask: assignment.isContinued, notes: game == nil ? notes : [], game: game
         )
         turn.metrics.modelCalls += 1
+        turn.fingersInAnswer = 0
+        if game != nil { self.assignment?.game?.askedAt = clock.now() }
         if early { turn.metrics.earlyModelCalls += 1 }
         let call = ModelCall(model: model, request: request)
         // The request stops when the loop stops reading the reply early, and at the moment the
@@ -927,7 +970,7 @@ public actor AgentLoop {
         do {
             while let event = try await reply.next() {
                 try Task.checkCancellation()
-                guard case .action(let action) = event else {
+                guard case .action(let written) = event else {
                     if case .finished(let timing) = event { turn.metrics.modelTimings.append(timing) }
                     continue
                 }
@@ -935,6 +978,7 @@ public actor AgentLoop {
                 if turn.isDone { continue }
                 if turn.firstEmittedAt == nil { turn.firstEmittedAt = clock.now() }
                 sawAction = true
+                let action = onGrid(written)
 
                 if let asked = heardThen {
                     if PostComposer.requested(heard(in: turn), on: observation) {
@@ -1000,10 +1044,28 @@ public actor AgentLoop {
                         assignment?.game?.notes = game.notes.suffix(11) + [fact]
                     }
                     try Task.checkCancellation()
+                case .control(let control):
+                    guard let game = assignment?.game, assignment?.id == turn.assignmentID, observation.problem(with: .tapPoint(x: control.x, y: control.y)) == nil else { continue }
+                    await memory?.keep(control, width: observation.width, height: observation.height, about: game.name, app: observation.appBundleID)
+                    try Task.checkCancellation()
+                    var known = assignment?.game?.controls ?? []
+                    known.removeAll { $0.name.lowercased() == control.name.lowercased() }
+                    assignment?.game?.controls = known.suffix(11) + [control]
+                case .grid(let grid):
+                    guard assignment?.game != nil, assignment?.id == turn.assignmentID else { continue }
+                    let exact = observation.jpeg.flatMap(config.picture).map { grid.onLines(of: $0, width: observation.width) } ?? grid
+                    assignment?.game?.grid = exact
+                    record(CompletedStep(action: .grid(exact)), for: turn.assignmentID)
+                case .cell, .moveCell:
+                    record(CompletedStep(action: action, outcome: assignment?.game?.grid == nil
+                        ? "failed: write grid with the edges of the board first" : "failed: the grid has no such cell"), for: turn.assignmentID)
+                    return .lookAgain(afterTouching: touchedPhone)
                 case .play(.other(let name)):
                     record(CompletedStep(action: action, outcome: "game mode is on"), for: turn.assignmentID)
                     if assignment?.id == turn.assignmentID, assignment?.game == nil {
-                        assignment?.game = GameSession(name: name.isEmpty ? "this game" : name, picture: observation.jpeg.flatMap(config.picture))
+                        let goesOn = await phone.fingersGoOn
+                        try Task.checkCancellation()
+                        assignment?.game = GameSession(name: name.isEmpty ? "this game" : name, picture: observation.jpeg.flatMap(config.picture), goesOn: goesOn)
                     }
                     emit(.playing(name.isEmpty ? "Game" : name))
                     return .lookAgain(afterTouching: touchedPhone)
@@ -1020,7 +1082,7 @@ public actor AgentLoop {
                     case .handedBack(let reason):
                         record(CompletedStep(action: action, outcome: reason), for: turn.assignmentID)
                         turn.handBacks += 1
-                        guard turn.handBacks <= 6 else { throw TaskFailure.phone("I can't follow this board: \(reason)") }
+                        guard turn.handBacks <= 6 else { throw TaskFailure.stuck("\(game.title): \(reason)") }
                         return .lookAgain(afterTouching: true)
                     }
                 case .confirm(let what):
@@ -1036,13 +1098,18 @@ public actor AgentLoop {
                         return .lookAgain(afterTouching: touchedPhone)
                     }
                     if observation.repeatsEditorTap(action, missed: turn.unconfirmedEditor) {
-                        throw TaskFailure.phone("The editor didn't open. Stopped before tapping the same button again.")
+                        throw TaskFailure.stuck("The editor didn't open. Stopped before tapping the same button again.")
                     }
                     // In a game the same button is pressed again and again, and nothing in the list of controls
                     // ever changes; there the AI is told what its moves did to the picture instead.
                     if inGame { turn.missedPoint = nil }
                     if turn.missedPoint?.repeats(action) == true {
-                        throw TaskFailure.phone("The last taps didn't change the controls. Stopped before tapping there again.")
+                        turn.refusedTaps += 1
+                        guard turn.refusedTaps <= 3 else {
+                            throw TaskFailure.stuck("My taps don't do anything here. Stopped before tapping there again.")
+                        }
+                        record(CompletedStep(action: action, outcome: "not tapped: this spot was tried and nothing happened; do something else"), for: turn.assignmentID)
+                        return touchedPhone ? .lookAgain(afterTouching: true) : .askAgain
                     }
                     if action.isTap, let conflict = observation.conflictingTap(action, instruction: heard(in: turn)) {
                         record(CompletedStep(action: action, outcome: conflict), for: turn.assignmentID)
@@ -1243,7 +1310,7 @@ public actor AgentLoop {
     private func needsRestOfSentence(_ action: Action, on observation: Observation, heard: String) -> Bool {
         switch action {
         case .done, .say, .confirm, .note, .type, .enter, .ask, .repeatEvery, .closeApps, .turnOff, .link, .clearText,
-             .doubleTap, .hold, .drag, .fingers, .play, .back, .flick, .volume, .show:
+             .doubleTap, .hold, .drag, .fingers, .play, .back, .flick, .volume, .show, .control, .grid, .cell, .moveCell:
             return true
         case .wait, .swipe, .home:
             return false
@@ -1295,8 +1362,26 @@ public actor AgentLoop {
             return StepPlace(app: observation.appBundleID, isPrivate: touched?.isKey == true || touched?.isTextInput == true && touched?.kind == "SecureTextField")
         }
         let began = clock.now()
+        if let asked = assignment?.game?.askedAt {
+            let took = began.timeIntervalSince(asked), usual = assignment?.game?.answerTime ?? took
+            assignment?.game?.answerTime = usual * 0.6 + took * 0.4
+            assignment?.game?.askedAt = nil
+        }
         do {
-            if actions.count == 1 {
+            if case .fingers(_, let seconds)? = actions.first {
+                // What an earlier answer still had in store is out of date.
+                if turn.fingersInAnswer == 0 { await phone.letGo() }
+                turn.fingersInAnswer += 1
+                try await phone.perform(actions[0], decidedFrom: observation)
+                if await phone.fingersGoOn {
+                    if assignment?.game != nil {
+                        let free = max(assignment?.game?.fingersUntil ?? began, clock.now())
+                        assignment?.game?.fingersUntil = min(free.addingTimeInterval(seconds), clock.now().addingTimeInterval(12))
+                    } else {
+                        try await clock.sleep(seconds: seconds)
+                    }
+                }
+            } else if actions.count == 1 {
                 try await phone.perform(actions[0], decidedFrom: observation)
             } else {
                 try await phone.perform(taps: actions, decidedFrom: observation)
@@ -1353,6 +1438,12 @@ public actor AgentLoop {
             assignment?.history[index].outcome = opened
                 ? "editor opened" : "touch sent, no editor visible; check the screen before continuing"
         } else if before.sameControls(as: after), ScreenTrust.asObserved.after(step.action, decidedFrom: before) == .unknown {
+            // Boards, maps and games are a picture to the phone: what happens there isn't in the list of controls.
+            if let picture = config.picture, let old = before.jpeg.flatMap(picture), let new = after.jpeg.flatMap(picture),
+               PictureChange.between(old, new).share >= 0.0015 {
+                assignment?.history[index].outcome = "ok, the picture shows \(PictureChange.describe(old, new))"
+                return
+            }
             assignment?.history[index].outcome = "touch sent, controls unchanged; do not blindly repeat"
             if case .tapPoint(let x, let y) = step.action, !before.keyboardVisible {
                 turn.missedPoint = MissedPoint(x: x, y: y, previous: previousPoint)
@@ -1457,8 +1548,17 @@ private struct GameSession {
     var effect = ""
     /// The picture they were made on.
     var picture: BoardImage?
+    /// Whether sticks go on while the next things happen.
+    var goesOn = false
+    /// When the last of the fingers that were put down lifts.
+    var fingersUntil: Date?
+    /// How long the AI usually takes to its first move, and when it was asked.
+    var answerTime: Double?
+    var askedAt: Date?
+    var controls: [GameControl] = []
+    var grid: GameGrid?
 
-    var context: GameContext { GameContext(name: name, notes: notes, effect: effect) }
+    var context: GameContext { GameContext(name: name, notes: notes, effect: effect, controls: controls, grid: grid, goesOn: goesOn) }
 }
 
 /// Where a step was done.
@@ -1497,6 +1597,10 @@ private struct Turn: Sendable {
     var sequel = Sequel.none
     /// How often the game player needed the model's help.
     var handBacks = 0
+    /// Taps left out because the same spot had done nothing before.
+    var refusedTaps = 0
+    /// How many sticks the latest answer has sent.
+    var fingersInAnswer = 0
 
     /// What comes after the turn.
     enum Sequel: Sendable {

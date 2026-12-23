@@ -132,8 +132,8 @@ public struct ChatCompletionsActionModel: ActionModel {
             "model": .string(configuration.model),
             "stream": true,
             "messages": [
-                ["role": "system", "content": .string(request.game == nil
-                    ? ActionPrompt.system(coordinates: configuration.coordinates) : ActionPrompt.playing(coordinates: configuration.coordinates))],
+                ["role": "system", "content": .string(request.game.map { ActionPrompt.playing(coordinates: configuration.coordinates, goesOn: $0.goesOn) }
+                    ?? ActionPrompt.system(coordinates: configuration.coordinates))],
                 ["role": "user", "content": userContent],
             ],
         ]

@@ -10,6 +10,8 @@ enum TaskFailure: Error, Equatable {
     case ai(ModelTrouble, String, retryAfter: TimeInterval? = nil)
     case phone(String)
     case limit(String)
+    /// The phone works, but the task can't go on from here.
+    case stuck(String)
 
     var label: String {
         switch self {
@@ -17,12 +19,13 @@ enum TaskFailure: Error, Equatable {
         case .ai(let trouble, _, _): trouble.label
         case .phone: "Phone Error"
         case .limit: "Step Limit"
+        case .stuck: "Stuck"
         }
     }
 
     var detail: String {
         switch self {
-        case .model(let text), .phone(let text), .limit(let text): text
+        case .model(let text), .phone(let text), .limit(let text), .stuck(let text): text
         case .ai(let trouble, let text, _): text.isEmpty ? trouble.advice : "\(trouble.advice) (\(text))"
         }
     }
@@ -68,7 +71,9 @@ extension Action {
         case .drag: "Dragging"
         case .fingers: "Moving"
         case .play: "Playing"
-        case .note: "Learning"
+        case .note, .control, .grid: "Learning"
+        case .cell: "Tapping"
+        case .moveCell: "Dragging"
         case .back: "Going Back"
         case .clearText: "Clearing"
         case .volume(let change, _): change == .up ? "Volume up" : "Volume down"

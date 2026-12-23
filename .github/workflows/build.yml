@@ -1,7 +1,7 @@
 name: Build YQcontrol
 on:
   push:
-    branches: [main, update12]
+    branches: [main, app14]
   workflow_dispatch:
 permissions:
   contents: read

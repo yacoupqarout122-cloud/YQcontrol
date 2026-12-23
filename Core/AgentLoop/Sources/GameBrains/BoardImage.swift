@@ -90,53 +90,65 @@ extension BoardImage {
     }
 }
 
-/// Finds a chess board in a picture and tells which side stands on each square. It doesn't tell the
-/// pieces apart: together with the rules, the sides are enough to know which move was played.
+/// What a picture shows on a chess board, from its top left, row by row.
+public struct BoardReading: Sendable, Equatable {
+    /// The pieces as in a FEN, nil for an empty square.
+    public var pieces: [Character?]
+    /// The squares whose ground looks different from the others: most apps mark the last move this way.
+    /// The clearest ones come first.
+    public var marked: [Int]
+
+    public init(pieces: [Character?], marked: [Int] = []) {
+        self.pieces = pieces
+        self.marked = marked
+    }
+
+    /// Which side stands on each square.
+    public var sides: [Side?] { pieces.map { $0.map { $0.isUppercase ? .white : .black } } }
+}
+
+/// Finds a chess board in a picture and reads what stands on it.
 public enum ChessVision {
-    /// The board, or nil when there is none to be seen.
+    /// The board, or nil when there is none to be seen. It may be as narrow as half the screen.
     public static func findBoard(in image: BoardImage) -> BoardFrame? {
         image.withPixels { pixels in
-            let width = pixels.width, height = pixels.height
+            let width = pixels.width, height = pixels.height, most = Double(min(width, height)) / 8
             guard width >= 160, height >= 160 else { return nil }
             // How much the colour jumps at each column: the lines between squares stand out.
-            var jumps = [Double](repeating: 0, count: width)
-            for x in 1..<(width - 1) {
-                var sum = 0
-                for y in stride(from: 0, to: height, by: 3) { sum += min(Pixels.distance(pixels.at(x + 1, y), pixels.at(x - 1, y)), 90) }
-                jumps[x] = Double(sum) / Double((height + 2) / 3)
-            }
-            let columns = widened(jumps)
-            var best = (score: -Double.infinity, x: 0.0, step: 0.0)
-            var step = Double(width) * 0.8 / 8
-            while step <= Double(width) / 8 + 0.01 {
+            let columns = widened(jumps(across: pixels, from: 0, to: height, every: 3))
+            var candidates: [(score: Double, x: Double, step: Double)] = []
+            var step = most / 2
+            while step <= most + 0.01 {
                 let found = grid(in: columns, step: step)
-                if found.score > best.score { best = (found.score, found.start, step) }
+                candidates.append((found.score, found.start, step))
                 step += 0.25
             }
-            step = best.step
-            let left = max(0, Int(best.x)), right = min(width, Int(best.x + 8 * step))
-            guard right - left > 100 else { return nil }
-            jumps = [Double](repeating: 0, count: height)
-            for y in 1..<(height - 1) {
-                var sum = 0, count = 0
-                for x in stride(from: left, to: right, by: 3) {
-                    sum += min(Pixels.distance(pixels.at(x, y + 1), pixels.at(x, y - 1)), 90)
-                    count += 1
-                }
-                jumps[y] = Double(sum) / Double(count)
+            candidates.sort { $0.score > $1.score }
+            var kept: [(score: Double, x: Double, step: Double)] = []
+            for candidate in candidates where kept.count < 8 {
+                if kept.allSatisfy({ abs($0.step - candidate.step) > 0.9 || abs($0.x - candidate.x) > candidate.step / 2 }) { kept.append(candidate) }
             }
-            let top = grid(in: widened(jumps), step: step).start
-            // The edge of the board is a line too, so the grid may be off by whole squares.
-            var chosen: (squares: Int, off: Int, frame: BoardFrame)?
-            for across in -1...1 {
-                for down in -2...2 {
-                    let frame = BoardFrame(x: best.x + Double(across) * step, y: top + Double(down) * step, cellWidth: step, cellHeight: step, columns: 8, rows: 8)
-                    let squares = chequered(pixels, frame), off = abs(across) + abs(down)
-                    if chosen == nil || squares > chosen!.squares || (squares == chosen!.squares && off < chosen!.off) { chosen = (squares, off, frame) }
+            var best: (squares: Int, off: Int, frame: BoardFrame)?
+            for candidate in kept {
+                let step = candidate.step
+                let left = max(0, Int(candidate.x)), right = min(width, Int(candidate.x + 8 * step))
+                guard right - left > 80, 8 * step <= Double(height) else { continue }
+                let top = grid(in: widened(jumps(down: pixels, from: left, to: right, every: 3)), step: step).start
+                // The edge of the board is a line too, so the grid may be off by whole squares.
+                var chosen: (squares: Int, off: Int, frame: BoardFrame)?
+                for across in -1...1 {
+                    for down in -2...2 {
+                        let frame = BoardFrame(x: candidate.x + Double(across) * step, y: top + Double(down) * step, cellWidth: step, cellHeight: step, columns: 8, rows: 8)
+                        let squares = chequered(pixels, frame), off = abs(across) + abs(down)
+                        if chosen == nil || squares > chosen!.squares || (squares == chosen!.squares && off < chosen!.off) { chosen = (squares, off, frame) }
+                    }
                 }
+                if let chosen, best == nil || chosen.squares > best!.squares { best = chosen }
+                if let best, best.squares >= 62 { break }
             }
-            guard let chosen, chosen.squares >= 56 else { return nil }
-            return chosen.frame
+            guard let best, best.squares >= 56 else { return nil }
+            let exact = refined(best.frame, pixels, most: most)
+            return chequered(pixels, exact) >= best.squares - 1 ? exact : best.frame
         }
     }
 
@@ -145,16 +157,39 @@ public enum ChessVision {
         image.withPixels { chequered($0, frame) } >= 54
     }
 
-    /// The side on each square, from the top left of the picture, row by row; nil for an empty one.
-    public static func read(_ image: BoardImage, _ frame: BoardFrame) -> [Side?] {
-        image.withPixels { pixels in
-            (0..<64).map { cell in
-                side(pixels, frame.x + Double(cell % 8) * frame.cellWidth, frame.y + Double(cell / 8) * frame.cellHeight, frame.cellWidth)
-            }
-        }
+    /// What stands on each square.
+    public static func read(_ image: BoardImage, _ frame: BoardFrame) -> BoardReading {
+        BoardReading(pieces: PieceReader.pieces(from: PieceReader.scores(image, frame)), marked: marked(image, frame))
     }
 
     // MARK: - Finding
+
+    /// The mean jump of the colour at each column, or at each row.
+    private static func jumps(across pixels: Pixels, from top: Int, to bottom: Int, every: Int) -> [Double] {
+        var jumps = [Double](repeating: 0, count: pixels.width)
+        for x in 1..<(pixels.width - 1) {
+            var sum = 0, count = 0
+            for y in stride(from: top, to: bottom, by: every) {
+                sum += min(Pixels.distance(pixels.at(x + 1, y), pixels.at(x - 1, y)), 90)
+                count += 1
+            }
+            jumps[x] = Double(sum) / Double(max(1, count))
+        }
+        return jumps
+    }
+
+    private static func jumps(down pixels: Pixels, from left: Int, to right: Int, every: Int) -> [Double] {
+        var jumps = [Double](repeating: 0, count: pixels.height)
+        for y in 1..<(pixels.height - 1) {
+            var sum = 0, count = 0
+            for x in stride(from: left, to: right, by: every) {
+                sum += min(Pixels.distance(pixels.at(x, y + 1), pixels.at(x, y - 1)), 90)
+                count += 1
+            }
+            jumps[y] = Double(sum) / Double(max(1, count))
+        }
+        return jumps
+    }
 
     private static func widened(_ values: [Double]) -> [Double] {
         values.indices.map { max(values[$0], $0 > 0 ? values[$0 - 1] : 0, $0 + 1 < values.count ? values[$0 + 1] : 0) }
@@ -175,15 +210,50 @@ public enum ChessVision {
         return best
     }
 
+    /// The same board to a fraction of a pixel.
+    private static func refined(_ frame: BoardFrame, _ pixels: Pixels, most: Double) -> BoardFrame {
+        let size = 8 * frame.cellWidth
+        let left = max(0, Int(frame.x)), right = min(pixels.width, Int(frame.x + size))
+        let top = max(0, Int(frame.y)), bottom = min(pixels.height, Int(frame.y + size))
+        func smooth(_ v: [Double]) -> [Double] {
+            v.indices.map { ($0 > 0 ? v[$0 - 1] : 0) / 4 + v[$0] / 2 + ($0 + 1 < v.count ? v[$0 + 1] : 0) / 4 }
+        }
+        let columns = smooth(jumps(across: pixels, from: top, to: bottom, every: 2)), rows = smooth(jumps(down: pixels, from: left, to: right, every: 2))
+        func fit(_ profile: [Double], _ start: Double, _ step: Double) -> (score: Double, start: Double) {
+            var best = (score: -Double.infinity, start: start)
+            // The middle of the board stays where it is while the step changes.
+            let middle = start + 4 * (frame.cellWidth - step)
+            for quarter in -16...16 {
+                let from = middle + Double(quarter) / 4
+                var score = 0.0
+                for line in 1...7 {
+                    let place = min(max(from + Double(line) * step, 0), Double(profile.count - 2)), low = Int(place)
+                    score += profile[low] + (profile[low + 1] - profile[low]) * (place - Double(low))
+                }
+                if score > best.score { best = (score, from) }
+            }
+            return best
+        }
+        var best = (score: -Double.infinity, frame: frame)
+        for tenth in -10...10 {
+            let step = frame.cellWidth + Double(tenth) / 10
+            guard step <= most + 0.02 else { break }
+            let across = fit(columns, frame.x, step), down = fit(rows, frame.y, step)
+            if across.score + down.score > best.score {
+                // A jump is measured between the neighbours of a pixel: the line is half a pixel further.
+                best = (across.score + down.score, BoardFrame(x: across.start + 0.5, y: down.start + 0.5, cellWidth: step, cellHeight: step, columns: 8, rows: 8))
+            }
+        }
+        return best.frame
+    }
+
     /// How many squares are light or dark as on a chess board, or -1 when they hardly differ.
     private static func chequered(_ pixels: Pixels, _ frame: BoardFrame) -> Int {
-        guard frame.x >= -1, frame.y >= 0, frame.x + 8 * frame.cellWidth <= Double(pixels.width) + 1,
-              frame.y + 8 * frame.cellHeight <= Double(pixels.height) else { return -1 }
+        guard frame.x >= -1.5, frame.y >= -0.5, frame.x + 8 * frame.cellWidth <= Double(pixels.width) + 1.5,
+              frame.y + 8 * frame.cellHeight <= Double(pixels.height) + 0.5 else { return -1 }
         var light: [Int] = [], dark: [Int] = []
-        for cell in 0..<64 {
-            let value = Pixels.brightness(pixels.ground(max(0, frame.x + Double(cell % 8) * frame.cellWidth), frame.y + Double(cell / 8) * frame.cellHeight,
-                                                        frame.cellWidth, frame.cellHeight))
-            if (cell % 8 + cell / 8) % 2 == 0 { light.append(value) } else { dark.append(value) }
+        for (cell, ground) in grounds(pixels, frame).enumerated() {
+            if (cell % 8 + cell / 8) % 2 == 0 { light.append(Pixels.brightness(ground)) } else { dark.append(Pixels.brightness(ground)) }
         }
         let a = light.sorted()[16], b = dark.sorted()[16]
         guard a - b >= 18 else { return -1 }
@@ -191,68 +261,30 @@ public enum ChessVision {
         return light.filter { $0 > middle }.count + dark.filter { $0 <= middle }.count
     }
 
+    private static func grounds(_ pixels: Pixels, _ frame: BoardFrame) -> [(r: Int, g: Int, b: Int)] {
+        (0..<64).map { cell in
+            pixels.ground(max(0, frame.x + Double(cell % 8) * frame.cellWidth), max(0, frame.y + Double(cell / 8) * frame.cellHeight), frame.cellWidth, frame.cellHeight)
+        }
+    }
+
     // MARK: - Reading
 
-    private static func side(_ pixels: Pixels, _ x: Double, _ y: Double, _ size: Double) -> Side? {
-        let ground = pixels.ground(max(0, x), y, size, size)
-        let left = max(0, Int(x + 0.12 * size)), right = min(pixels.width, Int(x + 0.88 * size))
-        let top = max(0, Int(y + 0.12 * size)), bottom = min(pixels.height, Int(y + 0.88 * size))
-        let columns = right - left, rows = bottom - top
-        guard columns > 8, rows > 8 else { return nil }
-        var isGround = [Bool](repeating: false, count: columns * rows)
-        var covered = 0, first = -1, last = -1
-        for row in 0..<rows {
-            var inRow = 0
-            for column in 0..<columns {
-                let difference = Pixels.distance(pixels.at(left + column, top + row), ground)
-                if difference > 66 { inRow += 1 }
-                isGround[row * columns + column] = difference <= 44
+    /// The squares whose ground differs from that of the others of their colour.
+    private static func marked(_ image: BoardImage, _ frame: BoardFrame) -> [Int] {
+        image.withPixels { pixels in
+            let grounds = grounds(pixels, frame)
+            var found: [(cell: Int, distance: Int)] = []
+            for colour in 0...1 {
+                let cells = (0..<64).filter { ($0 % 8 + $0 / 8) % 2 == colour }
+                func middle(_ values: [Int]) -> Int { values.sorted()[values.count / 2] }
+                let usual = (r: middle(cells.map { grounds[$0].r }), g: middle(cells.map { grounds[$0].g }), b: middle(cells.map { grounds[$0].b }))
+                let distances = cells.map { Pixels.distance(grounds[$0], usual) }
+                // Boards that look like wood or marble differ everywhere a little.
+                let least = max(40, 4 * middle(distances))
+                for (cell, distance) in zip(cells, distances) where distance > least { found.append((cell, distance)) }
             }
-            covered += inRow
-            if Double(inRow) > 0.1 * Double(columns) {
-                if first < 0 { first = row }
-                last = row
-            }
+            return found.sorted { $0.distance > $1.distance }.map(\.cell)
         }
-        // The dot that marks a possible move is smaller than any piece.
-        guard first >= 0, Double(last - first + 1) >= 0.55 * Double(rows), Double(covered) >= 0.07 * Double(columns * rows) else { return nil }
-
-        // What the ground reaches from the edge is outside the piece. The rest, without its outline, is
-        // the piece: white pieces have a dark outline and may be as light inside as the square.
-        var isOutside = [Bool](repeating: false, count: columns * rows)
-        var open: [Int] = []
-        func reach(_ index: Int) {
-            guard isGround[index], !isOutside[index] else { return }
-            isOutside[index] = true
-            open.append(index)
-        }
-        for column in 0..<columns { reach(column); reach((rows - 1) * columns + column) }
-        for row in 0..<rows { reach(row * columns); reach(row * columns + columns - 1) }
-        while let index = open.popLast() {
-            let column = index % columns, row = index / columns
-            if column > 0 { reach(index - 1) }
-            if column < columns - 1 { reach(index + 1) }
-            if row > 0 { reach(index - columns) }
-            if row < rows - 1 { reach(index + columns) }
-        }
-        var inside = isOutside.map { !$0 }
-        for _ in 0..<2 {
-            var smaller = [Bool](repeating: false, count: inside.count), count = 0
-            for row in 1..<(rows - 1) {
-                for column in 1..<(columns - 1) {
-                    let i = row * columns + column
-                    if inside[i], inside[i - 1], inside[i + 1], inside[i - columns], inside[i + columns] { smaller[i] = true; count += 1 }
-                }
-            }
-            if count < 12 { break }
-            inside = smaller
-        }
-        var dark = 0, all = 0
-        for index in inside.indices where inside[index] {
-            all += 1
-            if Pixels.brightness(pixels.at(left + index % columns, top + index / columns)) < 118 { dark += 1 }
-        }
-        return Double(dark) > 0.56 * Double(max(1, all)) ? .black : .white
     }
 }
 
@@ -289,6 +321,64 @@ public enum GridVision {
                 return all > 0 ? Double(drawn) / Double(all) : 0
             }
         }
+    }
+
+    /// The same grid with its edges moved onto the lines of the picture, when there are clear ones nearby.
+    /// An AI tells where a board is to within some points; this makes a tap hit the middle of its cell.
+    public static func onLines(_ frame: BoardFrame, in image: BoardImage) -> BoardFrame {
+        image.withPixels { pixels in
+            let left = max(0, Int(frame.x)), right = min(pixels.width, Int(frame.x + frame.cellWidth * Double(frame.columns)))
+            let top = max(0, Int(frame.y)), bottom = min(pixels.height, Int(frame.y + frame.cellHeight * Double(frame.rows)))
+            guard right - left > 20, bottom - top > 20 else { return frame }
+            var across = [Double](repeating: 0, count: pixels.width), down = [Double](repeating: 0, count: pixels.height)
+            for x in 1..<(pixels.width - 1) {
+                for y in stride(from: top, to: bottom, by: 2) { across[x] += Double(min(Pixels.distance(pixels.at(x + 1, y), pixels.at(x - 1, y)), 90)) }
+                across[x] /= Double((bottom - top + 1) / 2)
+            }
+            for y in 1..<(pixels.height - 1) {
+                for x in stride(from: left, to: right, by: 2) { down[y] += Double(min(Pixels.distance(pixels.at(x, y + 1), pixels.at(x, y - 1)), 90)) }
+                down[y] /= Double((right - left + 1) / 2)
+            }
+            var exact = frame
+            if let found = fit(across, start: frame.x, cell: frame.cellWidth, count: frame.columns) { (exact.x, exact.cellWidth) = found }
+            if let found = fit(down, start: frame.y, cell: frame.cellHeight, count: frame.rows) { (exact.y, exact.cellHeight) = found }
+            return exact
+        }
+    }
+
+    /// Where `count` cells fit best on lines, within half a cell and a tenth of their size, or nil when no
+    /// lines stand out there.
+    private static func fit(_ jumps: [Double], start: Double, cell: Double, count: Int) -> (Double, Double)? {
+        guard cell >= 10, count >= 2 else { return nil }
+        // Cells may have a gap between them, with a line on each side of it: both count for its middle.
+        let reach = max(1, Int(cell * 0.12))
+        let blurred = jumps.indices.map { place -> Double in
+            var sum = 0.0
+            for off in -reach...reach where jumps.indices.contains(place + off) { sum += jumps[place + off] * Double(reach + 1 - abs(off)) }
+            return sum / Double(reach + 1)
+        }
+        func value(_ place: Double) -> Double {
+            let place = min(max(place, 0), Double(blurred.count - 2)), low = Int(place)
+            return blurred[low] + (blurred[low + 1] - blurred[low]) * (place - Double(low))
+        }
+        let middle = start + cell * Double(count) / 2
+        var best: (score: Double, on: Double, off: Double, start: Double, cell: Double)?
+        for percent in stride(from: -10.0, through: 10, by: 0.25) {
+            let size = cell * (1 + percent / 100)
+            for shift in stride(from: -cell * 0.45, through: cell * 0.45, by: 0.5) {
+                let from = middle + shift - size * Double(count) / 2
+                var on = 0.0, off = 0.0
+                for line in 1..<count { on += value(from + Double(line) * size) }
+                for half in 0..<count { off += value(from + (Double(half) + 0.5) * size) }
+                on /= Double(count - 1)
+                off /= Double(count)
+                // Of two that fit alike, the one nearer to where the board was said to be.
+                let score = (on - off) * (1 - 0.1 * abs(shift) / cell - 0.004 * abs(percent))
+                if best == nil || score > best!.score { best = (score, on, off, from, size) }
+            }
+        }
+        guard let best, best.on > 8, best.on > best.off * 1.8 else { return nil }
+        return (best.start, best.cell)
     }
 
     /// The colour in the middle of each cell.

@@ -21,6 +21,8 @@ public actor RunnerClient {
     /// Set once the runner has said it has no `tap_points`: an iCTRL build without Stardive's
     /// addition (vendor/VENDORED.md). Taps then go through its own, slower `tap`.
     var lacksTapPoints = false
+    /// Whether the runner holds fingers down by itself; nil until it was asked.
+    var holdsFingers: Bool?
 
     /// - Parameters:
     ///   - host: The runner's address. The app reaches the runner on the phone's own loopback; a

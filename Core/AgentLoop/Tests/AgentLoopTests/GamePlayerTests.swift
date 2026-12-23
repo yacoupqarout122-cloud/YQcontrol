@@ -36,7 +36,8 @@ private struct Canvas {
     static let picture: @Sendable (Data) -> BoardImage? = { BoardImage(width: width, height: height, rgb: [UInt8]($0)) }
 }
 
-/// A chess app with a computer opponent that moves at random. Some touches get lost, as on a real phone.
+/// A chess app with a computer opponent that moves at random. It draws real pieces and marks the last
+/// move. Some touches get lost, as on a real phone.
 private final class ChessApp: PhoneControl, @unchecked Sendable {
     private let lock = NSLock()
     private(set) var position: ChessPosition
@@ -45,14 +46,20 @@ private final class ChessApp: PhoneControl, @unchecked Sendable {
     private var selected: Int?
     private var waitingToBecome: (Int, Int)?
     private var looksUntilReply = 0
-    private(set) var touches = 0, lost = 0, illegal = 0, promotions = 0
-    var covered = false
+    private(set) var touches = 0, lost = 0, illegal = 0, promotions = 0, replies = 0
+    private var last: [Int] = []
+    private let marksMoves: Bool
+    /// Another position that is suddenly on the board after this many replies.
+    private var surprise: (after: Int, position: ChessPosition)?
+    var covered = false, isFrozen = false
     let top = 230, cell = 55
 
-    init(player: Side, from position: ChessPosition = .start) {
+    init(player: Side, from position: ChessPosition = .start, firstReplyAfter looks: Int = 2, marksMoves: Bool = true, surprise: (after: Int, position: ChessPosition)? = nil) {
         self.player = player
         self.position = position
-        if position.toMove != player { looksUntilReply = 2 }
+        self.marksMoves = marksMoves
+        self.surprise = surprise
+        if position.toMove != player { looksUntilReply = looks }
     }
 
     private func screen() -> Observation {
@@ -60,12 +67,14 @@ private final class ChessApp: PhoneControl, @unchecked Sendable {
         for spot in 0..<64 {
             let row = spot / 8, column = spot % 8
             let square = player == .black ? row * 8 + 7 - column : (7 - row) * 8 + column
-            let light: (UInt8, UInt8, UInt8) = square == selected ? (245, 246, 130) : (235, 236, 208), dark: (UInt8, UInt8, UInt8) = square == selected ? (185, 202, 67) : (119, 149, 86)
+            let marked = square == selected || marksMoves && last.contains(square)
+            let light: (UInt8, UInt8, UInt8) = marked ? (245, 246, 130) : (235, 236, 208), dark: (UInt8, UInt8, UInt8) = marked ? (185, 202, 67) : (119, 149, 86)
             canvas.box(column * cell, top + row * cell, cell, cell, (row + column) % 2 == 0 ? light : dark)
-            guard let piece = position.board[square] else { continue }
-            let x = (Double(column) + 0.5) * Double(cell), y = Double(top) + (Double(row) + 0.5) * Double(cell)
-            canvas.disc(x, y, 21, piece.isUppercase ? (60, 60, 60) : (30, 30, 30))
-            canvas.disc(x, y, 18, piece.isUppercase ? (249, 249, 249) : (84, 81, 80))
+            guard let piece = position.board[square], let picture = PieceSprites.pictures[piece] else { continue }
+            for (index, tone) in picture.enumerated() where tone > 0 {
+                let grey: UInt8 = [0, 22, 130, 248][Int(tone)]
+                canvas.dot(column * cell + index % 55, top + row * cell + index / 55, (grey, grey, grey))
+            }
         }
         if covered { canvas.box(30, 250, 380, 400, (250, 250, 250)) }
         return Observation(jpeg: Data(canvas.rgb), width: 440, height: 956, elements: [], appBundleID: "chess")
@@ -77,7 +86,16 @@ private final class ChessApp: PhoneControl, @unchecked Sendable {
         lock.withLock {
             if looksUntilReply > 0 {
                 looksUntilReply -= 1
-                if looksUntilReply == 0, let move = position.legalMoves.randomElement(using: &random), let next = position.after(move) { position = next }
+                if looksUntilReply == 0, let move = position.legalMoves.randomElement(using: &random), let next = position.after(move) {
+                    position = next
+                    mark(move)
+                    replies += 1
+                    if let other = surprise, replies == other.after {
+                        position = other.position
+                        last = []
+                        surprise = nil
+                    }
+                }
             }
             return screen()
         }
@@ -98,6 +116,7 @@ private final class ChessApp: PhoneControl, @unchecked Sendable {
 
     private func touch(_ x: Double, _ y: Double) {
         touches += 1
+        if isFrozen { return }
         if Int.random(in: 0..<20, using: &random) == 0 { lost += 1; return }
         let column = Int(x) / cell, row = (Int(y) - top) / cell
         guard (0..<8).contains(column), (0..<8).contains(row), position.toMove == player else { return }
@@ -119,7 +138,14 @@ private final class ChessApp: PhoneControl, @unchecked Sendable {
     private func play(_ move: String) {
         guard let next = position.after(move) else { return }
         position = next
+        mark(move)
         if next.ending == nil { looksUntilReply = Int.random(in: 1...4, using: &random) }
+    }
+}
+
+extension ChessApp {
+    fileprivate func mark(_ move: String) {
+        last = [move.prefix(2), move.dropFirst(2).prefix(2)].compactMap { ChessPosition.square(named: $0) }
     }
 }
 
@@ -241,20 +267,65 @@ final class GamePlayerTests: XCTestCase {
         XCTAssertEqual(app.position.ending, .checkmate(winner: .white))
     }
 
-    func testAsksForTheBoardAgainWhenTheFenIsWrong() async throws {
-        let fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 0 1"
-        let app = ChessApp(player: .white, from: try XCTUnwrap(ChessPosition(fen: fen))), model = FakeModel()
-        model.reply(.play(.chess(asWhite: true, position: "")))
-        model.reply(.play(.chess(asWhite: true, position: "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K2R w KQkq - 0 1")))
-        model.reply(.play(.chess(asWhite: true, position: fen)))
+    /// What failed on the phone: a game that is under way, and an AI that can't describe the board.
+    func testTakesOverInTheMiddleOfAnyGameByItself() async throws {
+        let middle = "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 8", end = "8/5pk1/R5p1/7p/7P/1r4P1/5PK1/8 b - - 0 40"
+        let cases: [(String, String, Side, Action, Int, Bool)] = [
+            ("white, middle", middle, .white, .play(.chess(asWhite: nil, position: "")), 2, true),
+            ("black, the other side to move", middle, .black, .play(.chess(asWhite: nil, position: "")), 2, true),
+            ("black, nothing marked, a slow opponent", middle, .black, .play(.chess(asWhite: nil, position: "")), 30, false),
+            ("black, an ending", end, .black, .play(.chess(asWhite: nil, position: "")), 2, false),
+            ("black, and the AI says white", end, .black, .play(.chess(asWhite: true, position: "")), 2, true),
+            ("white, and the AI says black and tells nonsense", middle, .white, .play(.chess(asWhite: false, position: "8/8/4k3/8/8/8/4K3/8 w - - 0 1")), 2, true),
+        ]
+        for (name, fen, side, answer, looks, marks) in cases {
+            let app = ChessApp(player: side, from: try XCTUnwrap(ChessPosition(fen: fen)), firstReplyAfter: looks, marksMoves: marks), model = FakeModel()
+            model.reply(answer)
+            let (loop, statuses, metrics) = loop(app, model)
+            await loop.handle(utterance: "play this chess game for me")
+            await finish(metrics)
+            let report = try XCTUnwrap(metrics.values.first, name)
+            print("MEASURED chess, \(name): \(report.outcome), my moves \(report.actions), touches \(app.touches), illegal tries \(app.illegal), AI calls \(report.modelCalls), \(statuses.values.last(where: { $0.isForUser })?.detail ?? "")")
+            XCTAssertEqual(report.outcome, .done, name)
+            XCTAssertEqual(app.position.ending, .checkmate(winner: side), name)
+            XCTAssertEqual(model.requests.count, 1, "\(name): the AI is only asked to begin")
+        }
+    }
+
+    /// A move taken back, a new game, or a position that was set up by hand.
+    func testGoesOnWhenTheBoardSuddenlyShowsSomethingElse() async throws {
+        let other = try XCTUnwrap(ChessPosition(fen: "r2qkb1r/ppp2ppp/2n1bn2/3pp3/8/2NPPN2/PPP1BPPP/R1BQK2R w KQkq - 0 7"))
+        let app = ChessApp(player: .white, surprise: (3, other)), model = FakeModel()
+        model.reply(.play(.chess(asWhite: nil, position: "")))
         let (loop, _, metrics) = loop(app, model)
-        await loop.handle(utterance: "go on with my chess game")
+        await loop.handle(utterance: "play chess")
         await finish(metrics)
         XCTAssertEqual(app.position.ending, .checkmate(winner: .white))
-        let outcomes = model.requests.values.last?.history.map(\.outcome) ?? []
-        XCTAssertEqual(outcomes.count, 2)
-        XCTAssertTrue(outcomes[0].contains("isn't at its start"), "\(outcomes)")
-        XCTAssertTrue(outcomes[1].contains("doesn't match"), "\(outcomes)")
+        XCTAssertEqual(model.requests.count, 1)
+    }
+
+    /// A board that takes no touches is told as what it is, not as an error of the phone.
+    func testSaysPlainlyWhenTheBoardTakesNoMoves() async throws {
+        let app = ChessApp(player: .white), model = FakeModel()
+        app.isFrozen = true
+        for _ in 0..<8 { model.reply(.play(.chess(asWhite: nil, position: ""))) }
+        let (loop, statuses, metrics) = loop(app, model)
+        await loop.handle(utterance: "play chess")
+        await finish(metrics)
+        XCTAssertTrue(model.requests.values[1].history.last?.outcome.contains("doesn't take the move") == true, model.requests.values[1].history.last?.outcome ?? "")
+        let failure = try XCTUnwrap(statuses.values.last { $0.phase == .error })
+        XCTAssertEqual(failure.label, "Stuck")
+        XCTAssertTrue(failure.detail.hasPrefix("Chess: "), failure.detail)
+    }
+
+    func testDoesNotCelebrateAGameThatWasOverBefore() async throws {
+        let app = ChessApp(player: .white, from: try XCTUnwrap(ChessPosition(fen: "R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1")), firstReplyAfter: 100_000), model = FakeModel()
+        model.reply(.play(.chess(asWhite: nil, position: "")))
+        model.reply(.done(summary: "x"))
+        let (loop, _, metrics) = loop(app, model)
+        await loop.handle(utterance: "play chess")
+        await finish(metrics)
+        XCTAssertTrue(model.requests.values.last?.history.last?.outcome.contains("over already") == true)
     }
 
     func testHandsBackWhenThereIsNoBoardAndWhenSomethingCoversIt() async throws {

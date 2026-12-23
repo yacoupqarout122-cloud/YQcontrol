@@ -34,6 +34,7 @@ public struct ActionLineParser: Sendable {
     private static let keywords = [
         "tap", "type", "enter", "swipe", "home", "open", "wait", "confirm", "say", "done",
         "flick", "double", "hold", "drag", "back", "clear", "volume", "show", "link", "ask", "every", "close", "turn",
+        "cell", "move", "stick", "both",
     ]
 
     /// The actions on `line`: the pieces of a split line when there are two or more and every
@@ -78,7 +79,7 @@ public struct ActionLineParser: Sendable {
 
     private static func carriesText(_ action: Action) -> Bool {
         switch action {
-        case .type, .say, .open, .confirm, .done, .link, .ask, .repeatEvery: true
+        case .type, .say, .open, .confirm, .done, .link, .ask, .repeatEvery, .note, .play, .control: true
         default: false
         }
     }

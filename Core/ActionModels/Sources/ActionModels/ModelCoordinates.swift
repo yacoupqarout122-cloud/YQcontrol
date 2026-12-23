@@ -37,6 +37,12 @@ public enum ModelCoordinates: Sendable, Equatable {
                 FingerPath(fromX: points($0.fromX, extent: width), fromY: points($0.fromY, extent: height),
                            toX: points($0.toX, extent: width), toY: points($0.toY, extent: height))
             }, seconds: seconds)
+        case .control(let control):
+            return .control(GameControl(name: control.name, x: points(control.x, extent: width), y: points(control.y, extent: height)))
+        case .grid(let grid):
+            return .grid(GameGrid(area: ScreenArea(left: points(grid.area.left, extent: width), top: points(grid.area.top, extent: height),
+                                                   right: points(grid.area.right, extent: width), bottom: points(grid.area.bottom, extent: height)),
+                                  columns: grid.columns, rows: grid.rows))
         case .play(let game):
             func screen(_ area: ScreenArea) -> ScreenArea {
                 ScreenArea(left: points(area.left, extent: width), top: points(area.top, extent: height),
@@ -69,6 +75,14 @@ public enum ModelCoordinates: Sendable, Equatable {
                 let to = fromScreen(x: $0.toX, y: $0.toY, width: width, height: height)
                 return FingerPath(fromX: from.x.rounded(), fromY: from.y.rounded(), toX: to.x.rounded(), toY: to.y.rounded())
             }, seconds: seconds)
+        case .control(let control):
+            let point = fromScreen(x: control.x, y: control.y, width: width, height: height)
+            return .control(GameControl(name: control.name, x: point.x.rounded(), y: point.y.rounded()))
+        case .grid(let grid):
+            let from = fromScreen(x: grid.area.left, y: grid.area.top, width: width, height: height)
+            let to = fromScreen(x: grid.area.right, y: grid.area.bottom, width: width, height: height)
+            return .grid(GameGrid(area: ScreenArea(left: from.x.rounded(), top: from.y.rounded(), right: to.x.rounded(), bottom: to.y.rounded()),
+                                  columns: grid.columns, rows: grid.rows))
         case .play(let game):
             func own(_ area: ScreenArea) -> ScreenArea {
                 let from = fromScreen(x: area.left, y: area.top, width: width, height: height)

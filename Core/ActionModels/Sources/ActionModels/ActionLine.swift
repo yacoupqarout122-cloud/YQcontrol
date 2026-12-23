@@ -42,6 +42,10 @@ public enum ActionLine {
         case "both", "two_fingers": return fingers(argument, count: 2)
         case "play": return play(argument)
         case "note": return quoted(argument).flatMap { $0.isEmpty ? nil : .note($0) }
+        case "button": return control(argument)
+        case "grid": return grid(argument)
+        case "cell": return whole(argument, count: 2).map { .cell(column: $0[0], row: $0[1]) }
+        case "move": return whole(argument, count: 4).map { .moveCell(fromColumn: $0[0], fromRow: $0[1], toColumn: $0[2], toRow: $0[3]) }
         case "back": return isNote(argument) ? .back : nil
         case "clear", "clear_text": return isNote(argument) ? .clearText : nil
         case "volume": return volume(argument)
@@ -77,6 +81,11 @@ public enum ActionLine {
                 + " \(number(seconds))"
         case .play(let game): format(game)
         case .note(let text): "note \(quote(text))"
+        case .control(let control): "button \(quote(control.name)) \(number(control.x)) \(number(control.y))"
+        case .grid(let grid):
+            "grid \(number(grid.area.left)) \(number(grid.area.top)) \(number(grid.area.right)) \(number(grid.area.bottom)) \(grid.columns) \(grid.rows)"
+        case .cell(let column, let row): "cell \(column) \(row)"
+        case .moveCell(let fromColumn, let fromRow, let toColumn, let toRow): "move \(fromColumn) \(fromRow) \(toColumn) \(toRow)"
         case .back: "back"
         case .clearText: "clear"
         case .volume(let change, let steps): "volume \(change.rawValue) \(steps)"
@@ -152,6 +161,32 @@ public enum ActionLine {
         case "connectfour", "connect": return .play(.connectFour(area, cells: text))
         default: return nil
         }
+    }
+
+    /// `button "jump" 380 820`.
+    private static func control(_ argument: Substring) -> Action? {
+        guard let first = argument.first, isQuote(first), let close = argument.dropFirst().lastIndex(where: isQuote) else { return nil }
+        let name = quoted(argument[...close]) ?? "", numbers = argument[argument.index(after: close)...].matches(of: numberPattern).compactMap { Double($0.output) }
+        guard !name.isEmpty, numbers.count == 2 else { return nil }
+        return .control(GameControl(name: name, x: numbers[0], y: numbers[1]))
+    }
+
+    /// `grid 0 230 440 670 8 8`: the edges of a board, its columns and its rows.
+    private static func grid(_ argument: Substring) -> Action? {
+        let numbers = argument.matches(of: numberPattern).compactMap { Double($0.output) }
+        guard numbers.count == 6, let first = argument.first, first.isNumber || "-[<".contains(first),
+              (1...40).contains(numbers[4]), (1...40).contains(numbers[5]) else { return nil }
+        return .grid(GameGrid(area: ScreenArea(left: numbers[0], top: numbers[1], right: numbers[2], bottom: numbers[3]),
+                              columns: Int(numbers[4]), rows: Int(numbers[5])))
+    }
+
+    /// Exactly `count` whole numbers from 1 to 40, with nothing but a note after them: "3 4", "3,4 -> 3,5".
+    private static func whole(_ argument: Substring, count: Int) -> [Int]? {
+        guard let first = argument.first, first.isNumber || "[<".contains(first) else { return nil }
+        let matches = argument.matches(of: numberPattern)
+        guard matches.count >= count, isNote(argument[matches[count - 1].range.upperBound...].drop { "])>".contains($0) }) else { return nil }
+        let numbers = matches.prefix(count).compactMap { Int($0.output) }
+        return numbers.count == count && numbers.allSatisfy((1...40).contains) ? numbers : nil
     }
 
     private static func format(_ game: BoardGame) -> String {

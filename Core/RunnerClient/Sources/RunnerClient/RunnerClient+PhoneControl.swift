@@ -100,7 +100,7 @@ extension RunnerClient: PhoneControl {
                 JSONValue.object(["from": .array([.number(path.fromX), .number(path.fromY)]), "to": .array([.number(path.toX), .number(path.toY)])])
             }
             do {
-                _ = try await call("touch_paths", ["fingers": .array(fingers), "seconds": .number(seconds)], timeout: seconds + 20)
+                _ = try await call("touch_paths", ["fingers": .array(fingers), "seconds": .number(seconds), "goes_on": true], timeout: seconds + 20)
             } catch RunnerError.rpc(code: Self.methodNotFound, message: _) {
                 throw RunnerError.outdated("several fingers at once")
             }
@@ -129,11 +129,29 @@ extension RunnerClient: PhoneControl {
             throw RunnerError.notAPhoneAction("confirm")
         case .say:
             throw RunnerError.notAPhoneAction("say")
-        case .ask, .repeatEvery, .closeApps, .turnOff, .play, .note:
+        case .ask, .repeatEvery, .closeApps, .turnOff, .play, .note, .control, .grid, .cell, .moveCell:
             throw RunnerError.notAPhoneAction("\(action)")
         case .done:
             throw RunnerError.notAPhoneAction("done")
         }
+    }
+
+    /// Whether this iCTRL holds fingers down by itself while it answers other requests.
+    public var fingersGoOn: Bool {
+        get async {
+            if let known = holdsFingers { return known }
+            do {
+                holdsFingers = try await call("touch_paths", ["clear": true])["goes_on"]?.boolValue == true
+            } catch RunnerError.rpc {
+                holdsFingers = false
+            } catch {}
+            return holdsFingers == true
+        }
+    }
+
+    public func letGo() async {
+        guard await fingersGoOn else { return }
+        _ = try? await call("touch_paths", ["clear": true])
     }
 
     /// How long `wait` sleeps for `seconds` a model asked for: nothing for NaN or a negative number,

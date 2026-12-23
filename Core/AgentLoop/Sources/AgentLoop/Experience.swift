@@ -13,6 +13,15 @@ public protocol AgentMemory: Sendable {
     func gameNotes(_ name: String, app: String) async -> [String]
     /// Keeps a fact about a game.
     func keep(_ fact: String, about name: String, app: String) async
+    /// Where the fixed controls of a game are on a screen of this size.
+    func gameControls(_ name: String, app: String, width: Double, height: Double) async -> [GameControl]
+    /// Keeps where a control is.
+    func keep(_ control: GameControl, width: Double, height: Double, about name: String, app: String) async
+}
+
+public extension AgentMemory {
+    func gameControls(_ name: String, app: String, width: Double, height: Double) async -> [GameControl] { [] }
+    func keep(_ control: GameControl, width: Double, height: Double, about name: String, app: String) async {}
 }
 
 /// A task that has ended, as far as memory is concerned.
@@ -94,12 +103,27 @@ public actor ExperienceStore: AgentMemory {
         public var app: String
         public var facts: [String]
         public var lastPlayed: Date
+        /// Where its fixed controls are, for each shape of screen it was played on. Missing in older files.
+        public var places: [Place]?
 
-        public init(name: String, app: String, facts: [String], lastPlayed: Date) {
+        public init(name: String, app: String, facts: [String], lastPlayed: Date, places: [Place]? = nil) {
             self.name = name
             self.app = app
             self.facts = facts
             self.lastPlayed = lastPlayed
+            self.places = places
+        }
+
+        public struct Place: Codable, Sendable, Equatable {
+            public var control: GameControl
+            public var width: Double
+            public var height: Double
+
+            public init(control: GameControl, width: Double, height: Double) {
+                self.control = control
+                self.width = width
+                self.height = height
+            }
         }
     }
 
@@ -199,6 +223,35 @@ public actor ExperienceStore: AgentMemory {
             games.append(Game(name: String(name.prefix(60)), app: app, facts: [fact], lastPlayed: now()))
             if games.count > Self.mostGames { games = Array(games.sorted { $0.lastPlayed > $1.lastPlayed }.prefix(Self.mostGames)) }
         }
+        saved.games = games
+        save()
+    }
+
+    static let mostPlaces = 24
+
+    public func gameControls(_ name: String, app: String, width: Double, height: Double) -> [GameControl] {
+        guard let index = gameIndex(name, app) else { return [] }
+        return ((saved.games ?? [])[index].places ?? []).filter { abs($0.width - width) < 2 && abs($0.height - height) < 2 }.map(\.control)
+    }
+
+    public func keep(_ control: GameControl, width: Double, height: Double, about name: String, app: String) {
+        let title = String(control.name.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces).prefix(40))
+        guard !title.isEmpty, !Self.keywords(name).isEmpty else { return }
+        let place = Game.Place(control: GameControl(name: title, x: control.x.rounded(), y: control.y.rounded()), width: width, height: height)
+        var games = saved.games ?? []
+        let index: Int
+        if let known = gameIndex(name, app) {
+            index = known
+        } else {
+            games.append(Game(name: String(name.prefix(60)), app: app, facts: [], lastPlayed: now()))
+            index = games.count - 1
+        }
+        // The same control told again is where it was seen last.
+        var places = (games[index].places ?? []).filter { $0.control.name.lowercased() != title.lowercased() || $0.width != width || $0.height != height }
+        places.append(place)
+        games[index].places = Array(places.suffix(Self.mostPlaces))
+        games[index].lastPlayed = now()
+        if games.count > Self.mostGames { games = Array(games.sorted { $0.lastPlayed > $1.lastPlayed }.prefix(Self.mostGames)) }
         saved.games = games
         save()
     }

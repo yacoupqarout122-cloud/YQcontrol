@@ -56,6 +56,39 @@ public struct FingerPath: Sendable, Equatable {
     }
 }
 
+/// A board made of equal cells, in points.
+public struct GameGrid: Sendable, Equatable {
+    public var area: ScreenArea
+    public var columns: Int
+    public var rows: Int
+
+    public init(area: ScreenArea, columns: Int, rows: Int) {
+        self.area = area
+        self.columns = columns
+        self.rows = rows
+    }
+
+    /// The middle of a cell, counted from 1 at the top left; nil for one that isn't there.
+    public func centre(column: Int, row: Int) -> (x: Double, y: Double)? {
+        guard (1...max(1, columns)).contains(column), (1...max(1, rows)).contains(row), columns > 0, rows > 0 else { return nil }
+        return (area.left + (Double(column) - 0.5) * (area.right - area.left) / Double(columns),
+                area.top + (Double(row) - 0.5) * (area.bottom - area.top) / Double(rows))
+    }
+}
+
+/// A control that is always at the same place in a game, such as its jump button, in points.
+public struct GameControl: Sendable, Equatable, Codable {
+    public var name: String
+    public var x: Double
+    public var y: Double
+
+    public init(name: String, x: Double, y: Double) {
+        self.name = name
+        self.x = x
+        self.y = y
+    }
+}
+
 /// What the AI is told while it plays a game.
 public struct GameContext: Sendable, Equatable {
     public var name: String
@@ -63,10 +96,19 @@ public struct GameContext: Sendable, Equatable {
     public var notes: [String]
     /// What the latest moves did to the picture, in a few words; empty at the start.
     public var effect: String
+    /// Where its fixed controls are on a screen of this shape.
+    public var controls: [GameControl]
+    /// The board, once the AI has said where it is.
+    public var grid: GameGrid?
+    /// Whether a finger that was put down stays there while the next actions happen.
+    public var goesOn: Bool
 
-    public init(name: String, notes: [String] = [], effect: String = "") {
+    public init(name: String, notes: [String] = [], effect: String = "", controls: [GameControl] = [], grid: GameGrid? = nil, goesOn: Bool = false) {
         self.name = name
         self.notes = notes
         self.effect = effect
+        self.controls = controls
+        self.grid = grid
+        self.goesOn = goesOn
     }
 }

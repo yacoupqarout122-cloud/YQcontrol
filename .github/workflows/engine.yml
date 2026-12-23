@@ -2,7 +2,7 @@ name: Engine on Linux
 # The task engine and the games don't need a Mac, and Linux machines start at once.
 on:
   push:
-    branches: [main, update12]
+    branches: [main, update14]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,9 +18,14 @@ jobs:
         run: |
           python3 -m venv /tmp/v && /tmp/v/bin/pip install -q chess cairosvg pillow
           /tmp/v/bin/python tools/chess_boards.py /tmp/boards 240
+          # The pieces and boards of lichess, for these tests only.
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/lichess-org/lila.git /tmp/lila
+          git -C /tmp/lila sparse-checkout set public/piece public/images/board
+          /tmp/v/bin/pip install -q numpy && /tmp/v/bin/python tools/PieceTraining/boards.py /tmp/styles 200
       - name: Test
         env:
           CHESS_BOARDS: /tmp/boards
+          CHESS_STYLES: /tmp/styles
         run: |
           swift --version
           swift test --package-path Core/StardiveProtocol 2>&1 | grep -E "error|Executed" || exit 1

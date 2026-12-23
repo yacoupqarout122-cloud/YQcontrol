@@ -49,34 +49,103 @@ final class ChessTests: XCTestCase {
 
     // MARK: The board on a picture
 
-    private struct Shot: Decodable { let file: String, fen: String, flipped: Bool, x: Double, y: Double, step: Double, theme: String }
+    private struct Shot: Decodable { let file: String, fen: String, flipped: Bool, x: Double, y: Double, step: Double, theme: String, marked: Bool? }
 
-    /// Screenshots drawn by tools/chess_boards.py: six colour schemes, two sets of pieces, both
-    /// directions, marked squares, dots for possible moves, and JPEG noise.
-    func testReadsBoardsFromScreenshots() throws {
-        guard let folder = ProcessInfo.processInfo.environment["CHESS_BOARDS"].map(URL.init(fileURLWithPath:)) else { throw XCTSkip("CHESS_BOARDS is not set") }
+    private func shots(_ name: String) throws -> [(Shot, BoardImage)] {
+        guard let folder = ProcessInfo.processInfo.environment[name].map(URL.init(fileURLWithPath:)) else { throw XCTSkip("\(name) is not set") }
         let shots = try JSONDecoder().decode([Shot].self, from: Data(contentsOf: folder.appendingPathComponent("index.json")))
         XCTAssertGreaterThan(shots.count, 50)
-        var found = 0, whole = 0, squares = 0, time = 0.0
-        for shot in shots {
-            let image = try XCTUnwrap(Self.ppm(Data(contentsOf: folder.appendingPathComponent(shot.file))))
-            let began = Date()
-            guard let frame = ChessVision.findBoard(in: image) else { XCTFail("no board in \(shot.file)"); continue }
-            let seen = ChessVision.read(image, frame)
-            time += Date().timeIntervalSince(began)
-            if abs(frame.x - shot.x) <= 3, abs(frame.y - shot.y) <= 3, abs(frame.cellWidth - shot.step) <= 0.6 { found += 1 }
-            let board = try XCTUnwrap(ChessPosition(fen: shot.fen)).sides
-            let wanted = (0..<64).map { cell -> Side? in
-                let row = cell / 8, column = cell % 8
-                return board[shot.flipped ? row * 8 + 7 - column : (7 - row) * 8 + column]
+        return try shots.map { ($0, try XCTUnwrap(Self.ppm(Data(contentsOf: folder.appendingPathComponent($0.file))))) }
+    }
+
+    /// Screenshots drawn by tools/chess_boards.py and tools/PieceTraining/boards.py: many colours, boards
+    /// and pieces, both directions, marked squares, dots for possible moves, and JPEG noise.
+    func testReadsEveryPieceFromScreenshots() throws {
+        for (name, least) in [("CHESS_BOARDS", 0.98), ("CHESS_STYLES", 0.97)] {
+            let shots = try shots(name)
+            var found = 0, whole = 0, time = 0.0, error = 0.0, sideRight = 0, turnRight = 0, turnWrong = 0, marked = 0
+            for (shot, image) in shots {
+                let began = Date()
+                guard let frame = ChessVision.findBoard(in: image) else { XCTFail("no board in \(shot.file)"); continue }
+                let seen = ChessVision.read(image, frame)
+                time += Date().timeIntervalSince(began)
+                if abs(frame.x - shot.x) <= 3, abs(frame.y - shot.y) <= 3, abs(frame.cellWidth - shot.step) <= 0.6 { found += 1 }
+                error = max(error, abs(frame.x - shot.x), abs(frame.y - shot.y))
+                let wanted = try XCTUnwrap(ChessPosition(fen: shot.fen))
+                let right = (0..<64).filter { seen.pieces[$0] == wanted.board[BoardReading.square(at: $0, flipped: shot.flipped)] }.count
+                if right == 64 { whole += 1 } else { print("\(shot.file) \(shot.theme): \(64 - right) squares wrong"); continue }
+                XCTAssertEqual(seen.placement(flipped: shot.flipped), String(shot.fen.prefix { $0 != " " }))
+                if seen.isFlipped == shot.flipped { sideRight += 1 }
+                if shot.marked == true {
+                    marked += 1
+                    if let last = seen.lastMove(flipped: shot.flipped) { if last.side == wanted.toMove.other { turnRight += 1 } else { turnWrong += 1 } }
+                }
             }
-            let right = zip(seen, wanted).filter { $0 == $1 }.count
-            squares += right
-            if right == 64 { whole += 1 } else { print("\(shot.file) \(shot.theme): \(64 - right) squares wrong") }
+            print("MEASURED \(name): found \(found) of \(shots.count) (at most \(String(format: "%.1f", error)) pixels off), every piece right on \(whole), "
+                + "side at the bottom right on \(sideRight), who moved last right on \(turnRight) and wrong on \(turnWrong) of \(marked), \(Int(time / Double(shots.count) * 1000)) ms each")
+            XCTAssertEqual(found, shots.count)
+            XCTAssertGreaterThanOrEqual(Double(whole), Double(shots.count) * least)
+            XCTAssertGreaterThanOrEqual(Double(sideRight), Double(whole) * 0.93)
+            XCTAssertLessThanOrEqual(turnWrong, 6)
+            XCTAssertGreaterThanOrEqual(Double(turnRight), Double(marked) * 0.8)
         }
-        print("MEASURED chess boards: found \(found) of \(shots.count), squares right \(squares) of \(shots.count * 64), whole boards right \(whole) of \(shots.count), \(Int(time / Double(shots.count) * 1000)) ms each")
-        XCTAssertEqual(found, shots.count)
-        XCTAssertGreaterThanOrEqual(Double(whole), Double(shots.count) * 0.98)
+    }
+
+    func testKnowsWhoMovedLastAndWhatMayBeTakenInPassing() throws {
+        // Black's pawn has just gone from d7 to d5, next to White's on e5.
+        let after = try XCTUnwrap(ChessPosition(fen: "rnbqkbnr/ppp1pppp/8/3pP3/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 3"))
+        for flipped in [false, true] {
+            func cell(_ name: String) -> Int { (0..<64).first { BoardReading.square(at: $0, flipped: flipped) == ChessPosition.square(named: name[...]) }! }
+            let pieces = (0..<64).map { after.board[BoardReading.square(at: $0, flipped: flipped)] }
+            let seen = BoardReading(pieces: pieces, marked: [cell("d7"), cell("d5")])
+            XCTAssertEqual(seen.isFlipped, flipped)
+            XCTAssertEqual(seen.lastMove(flipped: flipped)?.side, .black)
+            let known = try XCTUnwrap(seen.position(flipped: flipped, me: .black))
+            XCTAssertTrue(known.isSure)
+            XCTAssertTrue(known.position.legalMoves.contains("e5d6"), known.position.fen)
+            // Without marks it is taken to be the user's turn.
+            let guess = try XCTUnwrap(BoardReading(pieces: pieces).position(flipped: flipped, me: .black))
+            XCTAssertFalse(guess.isSure)
+            XCTAssertEqual(guess.position.toMove, .black)
+        }
+        // Castled: the king's old and new square are marked.
+        let castled = try XCTUnwrap(ChessPosition(fen: "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQ1RK1 b kq - 5 4"))
+        let seen = BoardReading(pieces: (0..<64).map { castled.board[BoardReading.square(at: $0, flipped: false)] }, marked: [62, 60])
+        XCTAssertEqual(seen.position(flipped: false, me: .white)?.position.toMove, .black)
+        // A side in check has to move, whatever is marked.
+        let check = try XCTUnwrap(ChessPosition(fen: "4k3/8/8/8/8/8/4R3/4K3 b - - 0 1"))
+        let inCheck = try XCTUnwrap(BoardReading(pieces: (0..<64).map { check.board[BoardReading.square(at: $0, flipped: false)] }).position(flipped: false, me: .white))
+        XCTAssertEqual(inCheck.position.toMove, .black)
+        XCTAssertTrue(inCheck.isSure)
+    }
+
+    /// An AI says where a board is a little wrong; the lines of the picture put it right.
+    func testMovesAGridOntoTheLinesOfThePicture() throws {
+        for gap in [0, 1, 6, 10] {
+            var rgb = [UInt8](repeating: 30, count: 440 * 956 * 3)
+            let cell = 48, left = 28, top = 301
+            for row in 0..<(cell * 9) {
+                for column in 0..<(cell * 8) {
+                    guard column % cell >= gap / 2, column % cell < cell - (gap - gap / 2), row % cell >= gap / 2, row % cell < cell - (gap - gap / 2) else { continue }
+                    let i = ((top + row) * 440 + left + column) * 3, tone = [(200, 80, 60), (70, 160, 90), (240, 220, 120), (90, 90, 200)][(column / cell * 3 + row / cell * 5) % 4]
+                    (rgb[i], rgb[i + 1], rgb[i + 2]) = (UInt8(tone.0), UInt8(tone.1), UInt8(tone.2))
+                }
+            }
+            let image = try XCTUnwrap(BoardImage(width: 440, height: 956, rgb: rgb))
+            for (offX, offY, wider) in [(0.0, 0.0, 0.0), (9, -12, 0), (-14, 8, 10), (6, 15, -16)] {
+                let told = BoardFrame(x: Double(left) + offX, y: Double(top) + offY, cellWidth: Double(cell) + wider / 8, cellHeight: Double(cell) + wider / 9, columns: 8, rows: 9)
+                let exact = GridVision.onLines(told, in: image)
+                for corner in [0, 7, 64, 71] {
+                    let middle = exact.centre(of: corner)
+                    XCTAssertEqual(middle.x, Double(left) + (Double(corner % 8) + 0.5) * Double(cell), accuracy: 3, "gap \(gap), told \(offX) \(offY) \(wider)")
+                    XCTAssertEqual(middle.y, Double(top) + (Double(corner / 8) + 0.5) * Double(cell), accuracy: 3, "gap \(gap), told \(offX) \(offY) \(wider)")
+                }
+            }
+        }
+        // Where there are no lines, it stays as it was told.
+        let plain = try XCTUnwrap(BoardImage(width: 440, height: 956, rgb: [UInt8](repeating: 120, count: 440 * 956 * 3)))
+        let told = BoardFrame(x: 20, y: 200, cellWidth: 50, cellHeight: 50, columns: 8, rows: 8)
+        XCTAssertEqual(GridVision.onLines(told, in: plain), told)
     }
 
     func testSeesNoBoardWhereThereIsNone() {
