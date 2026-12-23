@@ -1439,7 +1439,7 @@ public actor AgentLoop {
                 ? "editor opened" : "touch sent, no editor visible; check the screen before continuing"
         } else if before.sameControls(as: after), ScreenTrust.asObserved.after(step.action, decidedFrom: before) == .unknown {
             // Boards, maps and games are a picture to the phone: what happens there isn't in the list of controls.
-            if let picture = config.picture, let old = before.jpeg.flatMap(picture), let new = after.jpeg.flatMap(picture),
+            if let old = before.jpeg.flatMap(config.picture), let new = after.jpeg.flatMap(config.picture),
                PictureChange.between(old, new).share >= 0.0015 {
                 assignment?.history[index].outcome = "ok, the picture shows \(PictureChange.describe(old, new))"
                 return
