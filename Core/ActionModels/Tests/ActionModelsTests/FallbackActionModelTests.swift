@@ -181,3 +181,68 @@ final class FakeClock: @unchecked Sendable {
         lock.withLock { current += seconds }
     }
 }
+
+/// YQcontrol's addition: what the user is told when nothing answers.
+final class TroubleTests: XCTestCase {
+    private let request = ModelRequest(instruction: "x", observation: Observation(jpeg: nil, width: 440, height: 956, elements: []))
+
+    func testEveryFailureHasItsOwnKind() {
+        let cases: [(ActionModelError, ModelTrouble)] = [
+            (.http(status: 401, message: "User not found."), .keyRefused),
+            (.http(status: 402, message: "Insufficient credits"), .noCredit),
+            (.http(status: 403, message: "Key limit exceeded (total limit)"), .noCredit),
+            (.http(status: 403, message: "Your input was flagged"), .refused),
+            (.http(status: 404, message: "No endpoints found for a/b."), .missing),
+            (.http(status: 408, message: ""), .tooSlow),
+            (.http(status: 400, message: "bad"), .refused),
+            (.http(status: 502, message: ""), .unavailable),
+            (.http(status: 503, message: ""), .unavailable),
+            (.rateLimited(retryAfter: 3, message: ""), .tooMany),
+            (.timedOut(seconds: 8), .tooSlow),
+            (.network("The Internet connection appears to be offline."), .offline),
+            (.badReply("the model's answer was empty"), .unusable),
+            (.badReply("model overloaded (503)"), .unavailable),
+        ]
+        for (error, trouble) in cases { XCTAssertEqual(error.trouble, trouble, "\(error)") }
+        XCTAssertEqual(ActionModelError.rateLimited(retryAfter: 3, message: "").retryAfter, 3)
+    }
+
+    /// The first has no credit and the second is only busy: the credit is what the user has to know about.
+    func testTheFailureThatSaysMoreIsReported() async {
+        let poor = ActionModelError.http(status: 402, message: "Insufficient credits"), busy = ActionModelError.http(status: 503, message: "busy")
+        for (first, second) in [(poor, busy), (busy, poor)] {
+            for hedge in [nil, 0.01] as [TimeInterval?] {
+                let model = FallbackActionModel(primary: FakeModel(.fail([], first)), secondary: FakeModel(.fail([], second)), hedgeDelay: hedge)
+                do {
+                    for try await _ in model.actions(for: request) {}
+                    XCTFail("should fail")
+                } catch {
+                    XCTAssertEqual(error as? ActionModelError, poor)
+                }
+            }
+        }
+    }
+
+    /// An empty account stays empty: the first model isn't asked again for a while, so the second answers sooner.
+    func testAModelWithoutCreditIsLeftOut() async throws {
+        let primary = FakeModel(.fail([], ActionModelError.http(status: 402, message: "")))
+        let secondary = FakeModel(.events([.action(.home)]))
+        let model = FallbackActionModel(primary: primary, secondary: secondary)
+        for _ in 0..<3 { for try await _ in model.actions(for: request) {} }
+        XCTAssertEqual(primary.calls, 1)
+        XCTAssertEqual(secondary.calls, 3)
+    }
+
+    func testTheFreeBackupCostsNothingAndSeesTheScreen() throws {
+        let model = ChatCompletionsActionModel.freeBackup(apiKey: "k")
+        XCTAssertEqual(model.configuration.model, "openrouter/free")
+        XCTAssertTrue(model.configuration.sendsScreenshot)
+    }
+
+    func testNotesAreShownToTheModel() {
+        var request = request
+        XCTAssertFalse(ActionPrompt.userText(for: request).contains("Notes"))
+        request.notes = ["This worked before for \"x\": tap \"A\", tap \"B\""]
+        XCTAssertTrue(ActionPrompt.userText(for: request).contains("Notes from earlier tasks (hints only; the screen decides):\n- This worked before"))
+    }
+}

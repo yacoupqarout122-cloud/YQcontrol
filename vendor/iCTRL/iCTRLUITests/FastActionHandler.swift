@@ -22,7 +22,7 @@ class FastActionHandler {
     /// to keep pointing at the field.
     func tapSequence(_ points: [CGPoint], gap: TimeInterval = 0.1) -> Bool {
         guard !points.isEmpty else { return true }
-        let record = XCSynthesizedEventRecord(name: "Key Taps")
+        let record = ScreenTurn.record(name: "Key Taps")
         for (i, p) in points.enumerated() {
             let t = Double(i) * gap
             let path = XCPointerEventPath(forTouchAt: p, offset: t)
@@ -43,7 +43,7 @@ class FastActionHandler {
     func fastTap(x: Double, y: Double) -> ([String: JSONValue]?, JSONRPCError?) {
         lastTouchPoint = CGPoint(x: x, y: y)
         lastTap = (CGPoint(x: x, y: y), Date())
-        let eventRecord = XCSynthesizedEventRecord(name: "Fast Tap")
+        let eventRecord = ScreenTurn.record(name: "Fast Tap")
         let point = CGPoint(x: x, y: y)
         let eventPath = XCPointerEventPath(forTouchAt: point, offset: 0.0)
         eventPath.pressDown(atOffset: 0.0)
@@ -78,7 +78,7 @@ class FastActionHandler {
     /// it as a single tap (the video paused instead of liking).
     func fastDoubleTap(x: Double, y: Double) -> ([String: JSONValue]?, JSONRPCError?) {
         lastTouchPoint = CGPoint(x: x, y: y)
-        let eventRecord = XCSynthesizedEventRecord(name: "Fast Double Tap")
+        let eventRecord = ScreenTurn.record(name: "Fast Double Tap")
         let point = CGPoint(x: x, y: y)
         let eventPath = XCPointerEventPath(forTouchAt: point, offset: 0.0)
         eventPath.pressDown(atOffset: 0.0)
@@ -100,7 +100,7 @@ class FastActionHandler {
     /// quiescence wait that XCUICoordinate.press(forDuration:) does.
     func fastLongPress(x: Double, y: Double, duration: Double) -> ([String: JSONValue]?, JSONRPCError?) {
         lastTouchPoint = CGPoint(x: x, y: y)
-        let eventRecord = XCSynthesizedEventRecord(name: "Fast Long Press")
+        let eventRecord = ScreenTurn.record(name: "Fast Long Press")
         let point = CGPoint(x: x, y: y)
         let eventPath = XCPointerEventPath(forTouchAt: point, offset: 0.0)
         eventPath.pressDown(atOffset: 0.0)
@@ -130,7 +130,7 @@ class FastActionHandler {
     /// stops where the drag ended — no momentum, whatever the drag speed.
     func fastSwipe(fromX: Double, fromY: Double, toX: Double, toY: Double, duration: Double = 0.3,
                    hold: Double = 0.05) -> ([String: JSONValue]?, JSONRPCError?) {
-        let eventRecord = XCSynthesizedEventRecord(name: "Fast Swipe")
+        let eventRecord = ScreenTurn.record(name: "Fast Swipe")
         let startPoint = CGPoint(x: fromX, y: fromY)
         let endPoint = CGPoint(x: toX, y: toY)
         let eventPath = XCPointerEventPath(forTouchAt: startPoint, offset: 0.0)

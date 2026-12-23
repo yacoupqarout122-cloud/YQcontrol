@@ -36,6 +36,7 @@ struct StardiveApp: App {
         case "guide": NavigationStack { ShortcutGuide() }.tint(Theme.ink)
         case "key": NavigationStack { KeyEditor(provider: .openRouter, saved: .constant(false)) }.tint(Theme.ink)
         case "models": ActionModelPicker(catalog: session.actionCatalog)
+        case "memory": NavigationStack { MemoryView() }.tint(Theme.ink)
         default: RootView(page: firstPage)
         }
         #else

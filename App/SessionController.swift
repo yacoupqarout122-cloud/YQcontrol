@@ -59,6 +59,13 @@ final class SessionController: ObservableObject {
     @Published private(set) var until: Date?
     let loudness = Loudness()
     let history = History()
+    /// What it learned from earlier tasks.
+    let memory = ExperienceStore(file: ExperienceStore.defaultFile)
+    /// The setting "Learn from my tasks".
+    static let learnsKey = "learnsFromTasks"
+    private var learns: Bool { UserDefaults.standard.object(forKey: Self.learnsKey) as? Bool ?? true }
+    /// The setting "Free backup AI".
+    static let freeBackupKey = "usesFreeBackup"
 
     /// Whether iCTRL is running, as of the last `refreshHelper()`.
     @Published private(set) var helperIsRunning = false
@@ -159,7 +166,7 @@ final class SessionController: ObservableObject {
             config.pauseTimeout = 8
             config.maxActions = 60
             config.maxModelCalls = 30
-            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config)
+            let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config, memory: learns ? memory : nil)
             self.loop = loop
             modelName = model.name
             if listening {
@@ -405,18 +412,34 @@ final class SessionController: ObservableObject {
 
     // MARK: - Parts
 
-    /// Only Automatic may send a request to a different model after a failure.
+    /// The AIs a task may ask, in the order they are asked.
+    func modelsInUse() -> [ChatCompletionsActionModel] {
+        guard let key = SecretStore.get(.openrouter) else { return [] }
+        let models = actionCatalog.actionModels(for: actionChoice, apiKey: key)
+        return [models.primary, models.fallback, freeBackup(key: key)].compactMap { $0 }
+    }
+
+    private func freeBackup(key: String) -> ChatCompletionsActionModel? {
+        guard UserDefaults.standard.bool(forKey: Self.freeBackupKey), actionChoice != .model("openrouter/free") else { return nil }
+        return .freeBackup(apiKey: key)
+    }
+
+    /// Automatic sends a request to a second model when the first fails; the free backup, when it is
+    /// switched on, comes last.
     private func makeModel() throws -> any ActionModel {
         let log = log
         func logged(_ model: ChatCompletionsActionModel) -> LoggedActionModel {
             LoggedActionModel(model: model, log: log)
         }
         let primary: (any ActionModel)?
-        let secondary: (any ActionModel)?
+        var secondary: (any ActionModel)?
         if let openRouter = SecretStore.get(.openrouter) {
             let models = actionCatalog.actionModels(for: actionChoice, apiKey: openRouter)
             primary = RetryingActionModel(logged(models.primary))
             secondary = models.fallback.map(logged)
+            if let free = freeBackup(key: openRouter).map(logged) {
+                secondary = secondary.map { FallbackActionModel(primary: $0, secondary: free) } ?? free
+            }
         } else {
             guard actionChoice == .automatic else { throw Failure.missingKey("OpenRouter") }
             primary = SecretStore.get(.cerebras).map { RetryingActionModel(logged(.inkling(apiKey: $0))) }
@@ -424,7 +447,9 @@ final class SessionController: ObservableObject {
         }
         switch (primary, secondary) {
         case let (primary?, secondary?):
-            return InstantActionModel(FallbackActionModel(primary: primary, secondary: secondary, hedgeDelay: 1.5))
+            // Automatic asks its second model early when the first is slow. The free backup is never asked early.
+            let isPair = actionChoice == .automatic
+            return InstantActionModel(FallbackActionModel(primary: primary, secondary: secondary, hedgeDelay: isPair ? 1.5 : nil))
         case let (model?, nil), let (nil, model?): return InstantActionModel(model)
         case (nil, nil): throw Failure.noModelKey
         }

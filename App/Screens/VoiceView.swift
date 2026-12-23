@@ -41,6 +41,7 @@ struct VoiceView: View {
 
                 Group {
                     brain.arrives(1)
+                    AICheckCard().arrives(1)
                     SettingGroup(title: "Language") { LanguageChoices(showsDefault: true) }.arrives(2)
                     SettingGroup(title: "When you pause", note: "How long it waits in silence before it takes your sentence as finished. “Stop” always counts at once.") {
                         Segments(options: Patience.allCases, title: \.title, chosen: $patience)

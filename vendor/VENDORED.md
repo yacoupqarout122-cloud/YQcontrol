@@ -62,6 +62,13 @@ Added for YQcontrol, a modified copy of Stardive. `press_button {button, count?}
 power button is left out on purpose. `clear_apps` swipes every app out of the app switcher, YQcontrol and the
 runner last. Both are in `iCTRLUITests/ActionHandler.swift`, with their names in the same lists as `tap_points`.
 
+## `touch_paths` and turned screens (YQcontrol)
+
+`touch_paths {fingers: [{from, to}, …], seconds?}` keeps one to five fingers on the screen at the same time, for games
+with a joystick and a camera. iCTRL measured the screen once and always sent touches as for an upright phone; now each
+picture of the whole screen tells whether the app in front lies on its side, the coordinate space follows, and touches
+are sent with the app's orientation (`iCTRLUITests/ScreenTurn.swift`). On an upright screen nothing is different.
+
 ## Signed builds
 
 Xcode can select a provisioning profile that disappears before it gets embedded in the

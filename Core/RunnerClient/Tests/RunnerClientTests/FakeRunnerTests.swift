@@ -89,6 +89,19 @@ final class FakeRunnerTests: XCTestCase {
         }
     }
 
+    /// YQcontrol's addition: two fingers go to the phone as one gesture.
+    func testTwoFingersAreOneCall() async throws {
+        let runner = try await FakeRunner { _ in .result(["message": "ok"]) }
+        defer { runner.stop() }
+        let client = runner.client()
+        try await client.perform(.fingers([
+            FingerPath(fromX: 120, fromY: 300, toX: 120, toY: 240), FingerPath(fromX: 600, fromY: 200, toX: 700, toY: 200),
+        ], seconds: 1.5), decidedFrom: calculator)
+        XCTAssertEqual(runner.calls, [.init("touch_paths", ["fingers": .array([
+            .object(["from": .array([120, 300]), "to": .array([120, 240])]), .object(["from": .array([600, 200]), "to": .array([700, 200])]),
+        ]), "seconds": 1.5])])
+    }
+
     func testStoppingSendsTheRunnersOwnStopCommand() async throws {
         let runner = try await FakeRunner { _ in .result(["stopping": true]) }
         defer { runner.stop() }

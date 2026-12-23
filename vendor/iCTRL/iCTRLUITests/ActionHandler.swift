@@ -428,6 +428,7 @@ class ActionHandler {
         // YQcontrol additions (vendor/VENDORED.md).
         if method == "press_button" { return pressButton(params) }
         if method == "clear_apps" { return clearApps() }
+        if method == "touch_paths" { return touchPaths(params) }
         let cmd = ActionCommand(method: method, params: params)
         readFrame = nil
         if let t = cmd.elementType, let raws = Self.typeFilterRaws(t), raws.isEmpty {
@@ -1132,7 +1133,7 @@ class ActionHandler {
         "launch_app", "list_apps", "lock", "long_press", "open", "open_url",
         "page", "page_down", "page_source", "page_up", "reset", "resolve_app",
         "screenshot", "scroll", "scroll_to", "scroll_to_element", "search_app",
-        "search_apps", "snapshot_bench", "swipe", "tap", "tap_element", "tap_points", "press_button", "clear_apps",
+        "search_apps", "snapshot_bench", "swipe", "tap", "tap_element", "tap_points", "press_button", "clear_apps", "touch_paths",
         "screen_text", "ocr", "terminate_app", "type", "ui_tree", "unlock", "view_tree", "wait",
     ]
 
@@ -1437,7 +1438,7 @@ class ActionHandler {
         // XCUIScreen.screenshot() grabs the current frame directly and does NOT
         // wait for quiescence. Use the CACHED point size (not app.frame) so the
         // screenshot path stays fast on animation-heavy apps.
-        let frame = pointSize
+        var frame = pointSize
         let deviceScale = scale  // native pixels-per-point (e.g. 3)
 
         // Requested output scale (pixels-per-point): default 2, clamp to (0, 3].
@@ -1480,6 +1481,9 @@ class ActionHandler {
             scopedTo = nil
         }
         if scopedTo == nil { readFrame = ScreenSettle.frame(from: fullImage) }
+        // YQcontrol addition: a game lies on its side. Without this the picture is squeezed into the
+        // upright shape and every touch lands somewhere else.
+        if scopedTo == nil { frame = followTurn(isWide: fullImage.size.width > fullImage.size.height) }
 
         // Resize on the server to targetScale so the client gets a smaller PNG.
         let targetPixelW = frame.width * targetScale
@@ -1840,6 +1844,62 @@ class ActionHandler {
         if let last = points.last { fastHandler.noteTap(at: last) }
         lastTapTarget = nil
         return (["message": .string("Tapped \(points.count) point(s)"), "count": .int(points.count)], nil)
+    }
+
+    /// YQcontrol addition (vendor/VENDORED.md). Brings the coordinate space in line with how the
+    /// screen is turned, as the latest picture of it shows. The app is only asked when that has changed.
+    private func followTurn(isWide: Bool) -> CGRect {
+        let size = pointSize
+        guard !Self.isCompatibilityModeSize(size), isWide != (size.width > size.height) || isWide != ScreenTurn.current.isLandscape else { return size }
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        let turned = CGRect(x: 0, y: 0, width: isWide ? long : short, height: isWide ? short : long)
+        cachedPointSize = turned
+        ScreenTurn.current = isWide ? ScreenTurn.side(of: resolveForegroundBundleId()) : .portrait
+        iCTRLUITests.logBuffer.append("🔄 screen turned: \(Int(turned.width))x\(Int(turned.height)), orientation \(ScreenTurn.current.rawValue)")
+        return turned
+    }
+
+    /// YQcontrol addition (vendor/VENDORED.md). Puts one to five fingers down together, pushes each from
+    /// `from` to `to` and keeps them there until `seconds` have passed: a joystick and a camera at once.
+    private func touchPaths(_ params: [String: JSONValue]?) -> ([String: JSONValue]?, JSONRPCError?) {
+        guard case .array(let raw)? = params?["fingers"], (1...5).contains(raw.count) else {
+            return (nil, JSONRPCError(code: -32602, message: "touch_paths requires fingers: [{from: [x, y], to: [x, y]}, …], 1 to 5 of them", data: nil))
+        }
+        func point(_ value: JSONValue?) -> CGPoint? {
+            guard case .array(let pair)? = value, pair.count == 2, let x = pair[0].doubleValue, let y = pair[1].doubleValue else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        let seconds = min(max(params?["seconds"]?.doubleValue ?? 1, 0.1), 10)
+        let record = ScreenTurn.record(name: "Fingers")
+        for item in raw {
+            guard case .object(let finger) = item, let from = point(finger["from"]), let to = point(finger["to"]) else {
+                return (nil, JSONRPCError(code: -32602, message: "touch_paths: each finger needs from: [x, y] and to: [x, y] in points", data: nil))
+            }
+            for end in [from, to] {
+                if let err = validateCoordinate(x: end.x, y: end.y, context: "touch_paths") { return (nil, err) }
+            }
+            record.add(Self.finger(from: from, to: to, seconds: seconds))
+        }
+        lastTapTarget = nil
+        if let raised = ObjCException.catching({ _ = try? record.synthesize() }) {
+            return (nil, .serverError("touch_paths failed: \(raised)"))
+        }
+        return (["message": .string("\(raw.count) finger(s) for \(seconds)s"), "count": .int(raw.count)], nil)
+    }
+
+    /// Down, a push that starts and ends gently, and a rest at the far point.
+    static func finger(from: CGPoint, to: CGPoint, seconds: Double) -> XCPointerEventPath {
+        let path = XCPointerEventPath(forTouchAt: from, offset: 0)
+        path.pressDown(atOffset: 0)
+        if from != to {
+            let push = min(0.25, seconds * 0.6)
+            for step in 1...10 {
+                let t = Double(step) / 10, eased = t * t * t * (10 - 15 * t + 6 * t * t)
+                path.move(to: CGPoint(x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased), atOffset: push * t)
+            }
+        }
+        path.liftUp(atOffset: seconds)
+        return path
     }
 
     /// YQcontrol addition (vendor/VENDORED.md). Presses a volume button `count` times (1 to 16, one
@@ -8020,7 +8080,7 @@ class ActionHandler {
             }
             if let error = error { return (nil, error) }
             guard let path = path else { return (nil, .internalError) }
-            let record = XCSynthesizedEventRecord(name: "Continuous Path Drag")
+            let record = ScreenTurn.record(name: "Continuous Path Drag")
             let touch = XCPointerEventPath(forTouchAt: path.points[0], offset: 0.0)
             touch.pressDown(atOffset: 0.0)
             for sample in path.samples {
@@ -8062,7 +8122,7 @@ class ActionHandler {
 
         let duration = cmd.duration ?? 0.5
 
-        let eventRecord = XCSynthesizedEventRecord(name: "Drag")
+        let eventRecord = ScreenTurn.record(name: "Drag")
         let startPoint = CGPoint(x: fromX, y: fromY)
         let endPoint = CGPoint(x: toX, y: toY)
         let eventPath = XCPointerEventPath(forTouchAt: startPoint, offset: 0.0)

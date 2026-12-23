@@ -128,6 +128,15 @@ struct RPCMethodRegistry {
             returns: "{message, count}"
         ),
         RPCMethodDef(
+            name: "touch_paths",
+            description: "YQcontrol addition. Several fingers at once, each pushed from one point to another and kept there: a game's joystick and its camera together.",
+            params: [
+                RPCParamDef(name: "fingers", type: "array", required: true, description: "[{from: [x, y], to: [x, y]}, …] in POINTS, 1 to 5 of them; from and to may be the same"),
+                RPCParamDef(name: "seconds", type: "number", required: false, description: "How long the fingers stay down (default 1, 0.1 to 10)"),
+            ],
+            returns: "{message, count}"
+        ),
+        RPCMethodDef(
             name: "clear_apps",
             description: "YQcontrol addition. Swipe every app out of the app switcher, the calling app and this runner last. Replies first; the runner has ended when it is done.",
             params: [],

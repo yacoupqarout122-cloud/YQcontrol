@@ -43,6 +43,14 @@ final class ActionLineTests: XCTestCase {
             (#"every 10 "scroll to the next video""#, .repeatEvery(seconds: 10, task: "scroll to the next video")),
             ("close_apps", .closeApps),
             ("turn_off", .turnOff),
+            ("stick 120 300 120 240 1.5", .fingers([FingerPath(fromX: 120, fromY: 300, toX: 120, toY: 240)], seconds: 1.5)),
+            ("both 120 300 120 240 600 200 700 200 2", .fingers([
+                FingerPath(fromX: 120, fromY: 300, toX: 120, toY: 240), FingerPath(fromX: 600, fromY: 200, toX: 700, toY: 200),
+            ], seconds: 2)),
+            ("play chess white", .play(.chess(asWhite: true, position: ""))),
+            (#"play chess black "8/P7/8/8/8/5k2/8/7K w - - 0 1""#, .play(.chess(asWhite: false, position: "8/P7/8/8/8/5k2/8/7K w - - 0 1"))),
+            (#"play tic_tac_toe 40 300 400 660 "M...T....""#, .play(.ticTacToe(ScreenArea(left: 40, top: 300, right: 400, bottom: 660), cells: "M...T...."))),
+            (#"play connect_four 10 300 430 660 "......./M......""#, .play(.connectFour(ScreenArea(left: 10, top: 300, right: 430, bottom: 660), cells: "......./M......"))),
         ]
         for (line, action) in cases {
             XCTAssertEqual(ActionLine.parse(line), action, line)
@@ -188,5 +196,24 @@ final class ActionLineTests: XCTestCase {
         for action in actions {
             XCTAssertEqual(ActionLine.parse(ActionLine.format(action)), action, ActionLine.format(action))
         }
+    }
+
+    func testGamesAndFingersAsModelsWriteThem() {
+        XCTAssertEqual(ActionLine.parse("play chess"), .play(.chess(asWhite: nil, position: "")))
+        XCTAssertEqual(ActionLine.parse("- play chess (white)"), .play(.chess(asWhite: true, position: "")))
+        XCTAssertEqual(ActionLine.parse(#"play tic-tac-toe 40, 300, 400, 660 "M.. .T. ...""#),
+                       .play(.ticTacToe(ScreenArea(left: 40, top: 300, right: 400, bottom: 660), cells: "M.. .T. ...")))
+        XCTAssertNil(ActionLine.parse("play the video"))
+        XCTAssertNil(ActionLine.parse("stick 120 300 120 240"))
+        XCTAssertNil(ActionLine.parse("both 120 300 120 240 2"))
+        XCTAssertEqual(ActionLine.parse("stick 1 2 3 4 500"), .fingers([FingerPath(fromX: 1, fromY: 2, toX: 3, toY: 4)], seconds: 10), "no longer than ten seconds")
+    }
+
+    func testFingersAndBoardsFollowTheModelsOwnCoordinates() {
+        let space = ModelCoordinates.normalized1000
+        XCTAssertEqual(space.toScreen(.fingers([FingerPath(fromX: 100, fromY: 500, toX: 100, toY: 250)], seconds: 1), width: 900, height: 400),
+                       .fingers([FingerPath(fromX: 90, fromY: 200, toX: 90, toY: 100)], seconds: 1))
+        XCTAssertEqual(space.toScreen(.play(.ticTacToe(ScreenArea(left: 0, top: 250, right: 1000, bottom: 750), cells: "x")), width: 440, height: 956),
+                       .play(.ticTacToe(ScreenArea(left: 0, top: 239, right: 440, bottom: 717), cells: "x")))
     }
 }

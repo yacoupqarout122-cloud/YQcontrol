@@ -141,6 +141,12 @@ struct SettingsView: View {
 
     private var more: some View {
         SettingGroup(title: "More") {
+            NavigationLink { MemoryView() } label: {
+                SettingRow(symbol: "graduationcap.fill", title: "What it learned", detail: "Ways that worked, and how often") { Chevron() }
+            }
+            .buttonStyle(PressStyle(scale: 0.98))
+            .accessibilityIdentifier("memory")
+            RowDivider()
             NavigationLink { ShortcutGuide() } label: {
                 SettingRow(symbol: "square.2.layers.3d.fill", title: "Make the shortcut", detail: "Start with Siri or the Action button") { Chevron() }
             }
@@ -162,7 +168,7 @@ struct SettingsView: View {
             Text("YQcontrol \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 .font(.yq(14, .bold))
                 .foregroundStyle(Theme.ink)
-            Text("Based on Stardive by Daniel Ou, with iCTRL by OpenMinis (Apache 2.0). Set in Montserrat (OFL).")
+            Text("Based on Stardive by Daniel Ou, with iCTRL by OpenMinis (Apache 2.0). Chess by Stockfish 11 (GPLv3). Set in Montserrat (OFL).")
                 .font(.yq(11, .medium, relativeTo: .caption2))
                 .foregroundStyle(Theme.quiet)
                 .multilineTextAlignment(.center)
@@ -178,10 +184,8 @@ struct ShortcutGuide: View {
     @State private var copied = false
 
     private let steps: [(symbol: String, title: String, detail: String)] = [
-        ("questionmark.circle.fill", "Is the Helper Running", "Add this YQcontrol action first"),
-        ("arrow.triangle.branch", "If", "Set it to: result is false"),
-        ("link", "Open URLs", "ictrl://start"),
-        ("arrow.down.to.line", "End If", "It comes with If. Leave it here"),
+        ("link", "Open URLs", "Paste the link. It opens iCTRL and then YQcontrol"),
+        ("clock.fill", "Wait", "5 seconds. Use 8 if YQcontrol closes by itself"),
         ("waveform", "Start YQcontrol", "Or Type to YQcontrol, to write instead"),
     ]
 
@@ -207,7 +211,7 @@ struct ShortcutGuide: View {
                         SettingRow(symbol: step.symbol, title: "\(index + 1). \(step.title)", detail: step.detail) {
                             if step.symbol == "link" {
                                 Button(copied ? "Copied" : "Copy") {
-                                    UIPasteboard.general.string = "ictrl://start"
+                                    UIPasteboard.general.string = HelperLink.open.absoluteString
                                     withAnimation(.smooth) { copied = true }
                                 }
                                 .buttonStyle(SolidButtonStyle(fill: Theme.mist, text: Theme.ink))

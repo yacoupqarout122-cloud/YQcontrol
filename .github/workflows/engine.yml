@@ -2,7 +2,7 @@ name: Engine on Linux
 # The task engine and the games don't need a Mac, and Linux machines start at once.
 on:
   push:
-    branches: [update12]
+    branches: [main, update12]
   workflow_dispatch:
 permissions:
   contents: read

@@ -1010,7 +1010,7 @@ final class iCTRLUITests: XCTestCase, UNUserNotificationCenterDelegate {
     /// runs directly on the RPC queue — no main-thread hop, so it can't be delayed
     /// by (or delay) a slow UI action.
     private static let mainThreadMethods: Set<String> = [
-        "tap", "tap_points", "press_button", "clear_apps", "double_tap", "long_press", "swipe", "scroll", "drag",
+        "tap", "tap_points", "press_button", "clear_apps", "touch_paths", "double_tap", "long_press", "swipe", "scroll", "drag",
         "page", "page_down", "page_up", "collect",
         "type", "clear_text", "screenshot", "page_source", "view_tree", "ui_tree",
         "scroll_to_element", "scroll_to", "find_element", "tap_element", "find_and_tap",
