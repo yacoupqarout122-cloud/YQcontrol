@@ -9,6 +9,10 @@ public protocol AgentMemory: Sendable {
     func recall(_ instruction: String, app: String) async -> [String]
     /// Takes in a task that has ended.
     func learn(_ task: FinishedTask) async
+    /// What is known about a game, by its name and the app it runs in.
+    func gameNotes(_ name: String, app: String) async -> [String]
+    /// Keeps a fact about a game.
+    func keep(_ fact: String, about name: String, app: String) async
 }
 
 /// A task that has ended, as far as memory is concerned.
@@ -83,9 +87,26 @@ public actor ExperienceStore: AgentMemory {
         public var lastSeen: Date
     }
 
+    /// A game and what was found out about it.
+    public struct Game: Codable, Sendable, Equatable, Identifiable {
+        public var id = UUID()
+        public var name: String
+        public var app: String
+        public var facts: [String]
+        public var lastPlayed: Date
+
+        public init(name: String, app: String, facts: [String], lastPlayed: Date) {
+            self.name = name
+            self.app = app
+            self.facts = facts
+            self.lastPlayed = lastPlayed
+        }
+    }
+
     private struct Saved: Codable {
         var recipes: [Recipe] = []
         var deadEnds: [DeadEnd] = []
+        var games: [Game]? = []
     }
 
     private var saved = Saved()
@@ -110,8 +131,12 @@ public actor ExperienceStore: AgentMemory {
     /// Everything known, the latest first.
     public var recipes: [Recipe] { saved.recipes.sorted { $0.lastUsed > $1.lastUsed } }
 
+    /// Every game with something known about it, the latest first.
+    public var games: [Game] { (saved.games ?? []).sorted { $0.lastPlayed > $1.lastPlayed } }
+
     public func forget(_ id: UUID) {
         saved.recipes.removeAll { $0.id == id }
+        saved.games?.removeAll { $0.id == id }
         save()
     }
 
@@ -140,6 +165,42 @@ public actor ExperienceStore: AgentMemory {
         let known = saved.deadEnds.filter { $0.app == app && $0.times >= 2 && !app.isEmpty }.sorted { ($0.times, $0.lastSeen) > ($1.times, $1.lastSeen) }
         for deadEnd in known.prefix(3) { lines.append("In this app, \(deadEnd.step) did nothing before.") }
         return lines
+    }
+
+    // MARK: - Games
+
+    static let mostFacts = 14, mostGames = 80
+
+    /// The same game may be named a little differently from one day to the next.
+    private func gameIndex(_ name: String, _ app: String) -> Int? {
+        let words = Self.keywords(name), all = saved.games ?? []
+        return all.indices.filter { all[$0].app == app || app.isEmpty || all[$0].app.isEmpty }
+            .map { (index: $0, likeness: words.isEmpty ? 0 : Self.likeness(words, Self.keywords(all[$0].name))) }
+            .filter { $0.likeness >= 0.6 }
+            .max { $0.likeness < $1.likeness }?.index
+    }
+
+    public func gameNotes(_ name: String, app: String) -> [String] {
+        gameIndex(name, app).map { (saved.games ?? [])[$0].facts } ?? []
+    }
+
+    public func keep(_ fact: String, about name: String, app: String) {
+        let fact = String(fact.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces).prefix(140))
+        let words = Self.keywords(fact)
+        guard !words.isEmpty, !Self.keywords(name).isEmpty else { return }
+        var games = saved.games ?? []
+        if let index = gameIndex(name, app) {
+            // A fact told again in other words replaces the old one.
+            games[index].facts.removeAll { Self.likeness(Self.keywords($0), words) >= 0.7 }
+            games[index].facts.append(fact)
+            games[index].facts = Array(games[index].facts.suffix(Self.mostFacts))
+            games[index].lastPlayed = now()
+        } else {
+            games.append(Game(name: String(name.prefix(60)), app: app, facts: [fact], lastPlayed: now()))
+            if games.count > Self.mostGames { games = Array(games.sorted { $0.lastPlayed > $1.lastPlayed }.prefix(Self.mostGames)) }
+        }
+        saved.games = games
+        save()
     }
 
     // MARK: - Learning

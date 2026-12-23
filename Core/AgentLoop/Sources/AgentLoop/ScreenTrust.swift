@@ -50,7 +50,7 @@ enum ScreenTrust: Equatable {
     /// The trust left after `action`, which this trust permitted, was performed.
     func after(_ action: Action, decidedFrom observation: Observation) -> ScreenTrust {
         switch action {
-        case .wait, .confirm, .say, .done, .volume, .ask, .repeatEvery, .closeApps, .turnOff:
+        case .wait, .confirm, .say, .done, .volume, .ask, .repeatEvery, .closeApps, .turnOff, .note:
             return self
         case .type, .clearText:
             return .focusOnly

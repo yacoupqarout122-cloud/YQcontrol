@@ -320,3 +320,39 @@ public enum GridVision {
         }
     }
 }
+
+/// Tells what moves did to a picture.
+public enum PictureChange {
+    /// The share of the picture that looks different, 0 to 1, and where most of it is. The top edge is
+    /// left out: the clock and this assistant's own status are there.
+    public static func between(_ before: BoardImage, _ after: BoardImage) -> (share: Double, place: String) {
+        guard before.width == after.width, before.height == after.height else { return (1, "everywhere") }
+        return before.withPixels { old in
+            after.withPixels { new in
+                var counts = [Int](repeating: 0, count: 9), all = 0
+                let top = old.height > old.width ? old.height / 14 : 0
+                for y in stride(from: top, to: old.height, by: 4) {
+                    for x in stride(from: 0, to: old.width, by: 4) {
+                        all += 1
+                        if Pixels.distance(old.at(x, y), new.at(x, y)) > 70 { counts[min(y * 3 / old.height, 2) * 3 + min(x * 3 / old.width, 2)] += 1 }
+                    }
+                }
+                let changed = counts.reduce(0, +)
+                guard changed > 0, let most = counts.indices.max(by: { counts[$0] < counts[$1] }) else { return (0, "") }
+                let names = ["top left", "top", "top right", "left", "middle", "right", "bottom left", "bottom", "bottom right"]
+                return (Double(changed) / Double(all), counts[most] * 2 > changed ? names[most] : "everywhere")
+            }
+        }
+    }
+
+    /// The same in words for the AI.
+    public static func describe(_ before: BoardImage, _ after: BoardImage) -> String {
+        let change = between(before, after)
+        switch change.share {
+        case ..<0.002: return "nothing changed"
+        case ..<0.03: return "a small change, \(change.place == "everywhere" ? "in several places" : "at the \(change.place)")"
+        case ..<0.35: return "a clear change\(change.place == "everywhere" ? "" : ", mostly at the \(change.place)")"
+        default: return "nearly the whole picture changed"
+        }
+    }
+}

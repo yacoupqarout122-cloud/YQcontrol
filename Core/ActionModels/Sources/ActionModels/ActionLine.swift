@@ -41,6 +41,7 @@ public enum ActionLine {
         case "stick", "joystick": return fingers(argument, count: 1)
         case "both", "two_fingers": return fingers(argument, count: 2)
         case "play": return play(argument)
+        case "note": return quoted(argument).flatMap { $0.isEmpty ? nil : .note($0) }
         case "back": return isNote(argument) ? .back : nil
         case "clear", "clear_text": return isNote(argument) ? .clearText : nil
         case "volume": return volume(argument)
@@ -75,6 +76,7 @@ public enum ActionLine {
             (paths.count == 1 ? "stick " : "both ") + paths.map { "\(number($0.fromX)) \(number($0.fromY)) \(number($0.toX)) \(number($0.toY))" }.joined(separator: " ")
                 + " \(number(seconds))"
         case .play(let game): format(game)
+        case .note(let text): "note \(quote(text))"
         case .back: "back"
         case .clearText: "clear"
         case .volume(let change, let steps): "volume \(change.rawValue) \(steps)"
@@ -136,6 +138,7 @@ public enum ActionLine {
         let rest = argument.dropFirst(name.count)
         let text = rest.firstIndex(where: isQuote).flatMap { quoted(rest[$0...]) } ?? ""
         let plain = rest.prefix { !isQuote($0) }
+        if game == "game" { return rest.contains(where: isQuote) || isNote(rest) ? .play(.other(name: text)) : nil }
         if game == "chess" {
             let words = plain.lowercased().split { !$0.isLetter }
             let asWhite: Bool? = words.contains("white") ? true : words.contains("black") ? false : nil
@@ -156,6 +159,7 @@ public enum ActionLine {
             "play \(name) \(number(area.left)) \(number(area.top)) \(number(area.right)) \(number(area.bottom)) \(quote(cells))"
         }
         switch game {
+        case .other(let name): return "play game \(quote(name))"
         case .chess(let asWhite, let position):
             let side = asWhite.map { $0 ? " white" : " black" } ?? ""
             return "play chess\(side)" + (position.isEmpty ? "" : " \(quote(position))")

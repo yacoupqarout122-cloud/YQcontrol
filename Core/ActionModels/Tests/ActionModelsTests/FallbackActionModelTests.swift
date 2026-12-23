@@ -239,6 +239,18 @@ final class TroubleTests: XCTestCase {
         XCTAssertTrue(model.configuration.sendsScreenshot)
     }
 
+    func testAGameHasItsOwnInstructions() throws {
+        var request = request
+        request.game = GameContext(name: "Obby", notes: ["Red kills"], effect: "nothing changed")
+        let model = ChatCompletionsActionModel.freeBackup(apiKey: "k")
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(model.makeURLRequest(for: request).httpBody)) as? [String: Any])
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages[0]["content"] as? String, ActionPrompt.playing())
+        let text = ActionPrompt.userText(for: request)
+        for part in ["Game: Obby", "- Red kills", "Since your latest moves: nothing changed"] { XCTAssertTrue(text.contains(part), part) }
+        XCTAssertTrue(ActionPrompt.playing(coordinates: .normalized1000).contains("0-1000 across"))
+    }
+
     func testNotesAreShownToTheModel() {
         var request = request
         XCTAssertFalse(ActionPrompt.userText(for: request).contains("Notes"))

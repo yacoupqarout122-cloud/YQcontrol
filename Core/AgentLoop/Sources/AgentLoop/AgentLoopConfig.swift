@@ -49,6 +49,9 @@ public struct AgentLoopConfig: Sendable {
     /// How often in a row a failed AI request is made again, with a new look at the screen, before
     /// the task is given up. Only for trouble that can pass; see `ModelTrouble.canPass`.
     public var modelRetries: Int
+    /// How many looks a game may take in game mode before the user is asked whether to go on. Each one
+    /// is a request to the AI, which costs credit with a paid one.
+    public var maxGameLooks: Int
     /// How long the engine thinks about each move of a board game, in seconds.
     public var gameThinking: TimeInterval
     /// Turns the JPEG of a look into pixels, for board games.
@@ -71,6 +74,7 @@ public struct AgentLoopConfig: Sendable {
         pauseTimeout: TimeInterval = 5,
         questionTimeout: TimeInterval = 60,
         modelRetries: Int = 3,
+        maxGameLooks: Int = 300,
         gameThinking: TimeInterval = 1,
         picture: @escaping @Sendable (Data) -> BoardImage? = ScreenPicture.decode
     ) {
@@ -90,6 +94,7 @@ public struct AgentLoopConfig: Sendable {
         self.pauseTimeout = pauseTimeout
         self.questionTimeout = questionTimeout
         self.modelRetries = modelRetries
+        self.maxGameLooks = maxGameLooks
         self.gameThinking = gameThinking
         self.picture = picture
     }

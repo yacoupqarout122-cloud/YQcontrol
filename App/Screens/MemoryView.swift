@@ -8,6 +8,7 @@ struct MemoryView: View {
     @EnvironmentObject private var session: SessionController
     @AppStorage(SessionController.learnsKey) private var learns = true
     @State private var recipes: [ExperienceStore.Recipe] = []
+    @State private var games: [ExperienceStore.Game] = []
     @State private var confirming = false
 
     var body: some View {
@@ -21,7 +22,7 @@ struct MemoryView: View {
                 }
                 .arrives(0)
 
-                if recipes.isEmpty {
+                if recipes.isEmpty, games.isEmpty {
                     Text("Nothing learned yet. Do something with two steps or more, such as “open Photos and show my last photo”.")
                         .font(.yq(14, .medium))
                         .foregroundStyle(Theme.quiet)
@@ -30,7 +31,9 @@ struct MemoryView: View {
                         .paperCard()
                         .arrives(1)
                 } else {
-                    SectionTitle(title: "\(recipes.count) \(recipes.count == 1 ? "skill" : "skills")", action: ("Forget all", { confirming = true }))
+                    let count = recipes.count + games.count
+                    SectionTitle(title: "\(count) \(count == 1 ? "skill" : "skills")", action: ("Forget all", { confirming = true }))
+                    ForEach(games) { game in card(game) }
                     ForEach(recipes) { recipe in card(recipe) }
                 }
             }
@@ -38,6 +41,7 @@ struct MemoryView: View {
             .padding(.top, 10)
             .padding(.bottom, BottomBar.height + 12)
             .animation(.smooth, value: recipes)
+            .animation(.smooth, value: games)
         }
         .scrollIndicators(.hidden)
         .background { LivingBackground() }
@@ -45,17 +49,51 @@ struct MemoryView: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Forget everything it learned?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Forget all", role: .destructive) {
-                Task { await session.memory.forgetEverything(); recipes = [] }
+                Task { await session.memory.forgetEverything(); await load() }
             }
         }
-        .task { recipes = await load() }
+        .task { await load() }
     }
 
-    private func load() async -> [ExperienceStore.Recipe] {
+    private func load() async {
         #if DEBUG
-        if UserDefaults.standard.string(forKey: "examples") != nil { return Self.samples }
+        if UserDefaults.standard.string(forKey: "examples") != nil {
+            (recipes, games) = (Self.samples, Self.sampleGames)
+            return
+        }
         #endif
-        return await session.memory.recipes
+        recipes = await session.memory.recipes
+        games = await session.memory.games
+    }
+
+    private func card(_ game: ExperienceStore.Game) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Label(game.name, systemImage: "gamecontroller.fill").font(.yq(15, .bold)).foregroundStyle(Theme.ink)
+                Spacer(minLength: 12)
+                forget(game.id)
+            }
+            ForEach(game.facts, id: \.self) { fact in
+                Text("•  \(fact)")
+                    .font(.yq(12, .medium, relativeTo: .caption))
+                    .foregroundStyle(Theme.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .paperCard()
+    }
+
+    private func forget(_ id: UUID) -> some View {
+        Menu {
+            Button("Forget this", role: .destructive) {
+                Task { await session.memory.forget(id); await load() }
+            }
+        } label: {
+            Image(systemName: "ellipsis").foregroundStyle(Theme.quiet).frame(width: 32, height: 28)
+        }
+        .accessibilityLabel("More")
     }
 
     private func card(_ recipe: ExperienceStore.Recipe) -> some View {
@@ -63,14 +101,7 @@ struct MemoryView: View {
             HStack(alignment: .top) {
                 Text(recipe.task).font(.yq(15, .bold)).foregroundStyle(Theme.ink)
                 Spacer(minLength: 12)
-                Menu {
-                    Button("Forget this", role: .destructive) {
-                        Task { await session.memory.forget(recipe.id); recipes = await load() }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(Theme.quiet).frame(width: 32, height: 28)
-                }
-                .accessibilityLabel("More")
+                forget(recipe.id)
             }
             Text(recipe.steps.joined(separator: "  ›  "))
                 .font(.yq(12, .medium, relativeTo: .caption))
@@ -89,6 +120,9 @@ struct MemoryView: View {
     }
 
     #if DEBUG
+    private static let sampleGames: [ExperienceStore.Game] = [
+        .init(name: "Obby Tower", app: "com.roblox.robloxmobile", facts: ["The red bricks kill, the green ones save your place", "Jump at the edge while walking, not before"], lastPlayed: .now),
+    ]
     private static let samples: [ExperienceStore.Recipe] = [
         .init(task: "Turn on dark mode", steps: ["open \"Settings\"", "tap \"Display & Brightness\"", "tap \"Dark\""], app: "com.apple.Preferences", successes: 4, failures: 0, lastUsed: .now),
         .init(task: "Open my last photo", steps: ["open \"Photos\"", "tap \"Library\"", "tap \"Photo\""], app: "com.apple.mobileslideshow", successes: 2, failures: 1, lastUsed: .now),

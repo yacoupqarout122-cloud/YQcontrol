@@ -68,6 +68,7 @@ extension Action {
         case .drag: "Dragging"
         case .fingers: "Moving"
         case .play: "Playing"
+        case .note: "Learning"
         case .back: "Going Back"
         case .clearText: "Clearing"
         case .volume(let change, _): change == .up ? "Volume up" : "Volume down"

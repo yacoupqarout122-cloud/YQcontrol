@@ -43,7 +43,7 @@ public enum ModelCoordinates: Sendable, Equatable {
                            right: points(area.right, extent: width), bottom: points(area.bottom, extent: height))
             }
             switch game {
-            case .chess: return action
+            case .chess, .other: return action
             case .ticTacToe(let area, let cells): return .play(.ticTacToe(screen(area), cells: cells))
             case .connectFour(let area, let cells): return .play(.connectFour(screen(area), cells: cells))
             }
@@ -76,7 +76,7 @@ public enum ModelCoordinates: Sendable, Equatable {
                 return ScreenArea(left: from.x.rounded(), top: from.y.rounded(), right: to.x.rounded(), bottom: to.y.rounded())
             }
             switch game {
-            case .chess: return action
+            case .chess, .other: return action
             case .ticTacToe(let area, let cells): return .play(.ticTacToe(own(area), cells: cells))
             case .connectFour(let area, let cells): return .play(.connectFour(own(area), cells: cells))
             }

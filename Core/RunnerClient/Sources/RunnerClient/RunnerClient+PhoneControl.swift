@@ -129,7 +129,7 @@ extension RunnerClient: PhoneControl {
             throw RunnerError.notAPhoneAction("confirm")
         case .say:
             throw RunnerError.notAPhoneAction("say")
-        case .ask, .repeatEvery, .closeApps, .turnOff, .play:
+        case .ask, .repeatEvery, .closeApps, .turnOff, .play, .note:
             throw RunnerError.notAPhoneAction("\(action)")
         case .done:
             throw RunnerError.notAPhoneAction("done")

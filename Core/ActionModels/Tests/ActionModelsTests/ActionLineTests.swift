@@ -47,6 +47,8 @@ final class ActionLineTests: XCTestCase {
             ("both 120 300 120 240 600 200 700 200 2", .fingers([
                 FingerPath(fromX: 120, fromY: 300, toX: 120, toY: 240), FingerPath(fromX: 600, fromY: 200, toX: 700, toY: 200),
             ], seconds: 2)),
+            (#"play game "Blox Fruits""#, .play(.other(name: "Blox Fruits"))),
+            (#"note "The blue button jumps""#, .note("The blue button jumps")),
             ("play chess white", .play(.chess(asWhite: true, position: ""))),
             (#"play chess black "8/P7/8/8/8/5k2/8/7K w - - 0 1""#, .play(.chess(asWhite: false, position: "8/P7/8/8/8/5k2/8/7K w - - 0 1"))),
             (#"play tic_tac_toe 40 300 400 660 "M...T....""#, .play(.ticTacToe(ScreenArea(left: 40, top: 300, right: 400, bottom: 660), cells: "M...T...."))),

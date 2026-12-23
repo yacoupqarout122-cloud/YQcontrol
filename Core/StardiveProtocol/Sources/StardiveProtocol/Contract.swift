@@ -118,7 +118,8 @@ public enum SystemPanel: String, Sendable, Codable, CaseIterable {
 ///     turn_off                  the same, asked for as "turn yourself off"
 ///     stick <x1> <y1> <x2> <y2> <seconds>   a finger goes from one point to another and stays there
 ///     both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   the same with two fingers at once
-///     play <game> ...           a built-in engine plays a board game to its end; see `BoardGame`
+///     play <game> ...           plays a game; see `BoardGame`
+///     note "<what was learned>"  something worth knowing the next time this game is played
 ///     done "<few words>"        the instruction is complete
 public enum Action: Sendable, Equatable {
     case tap(element: Int)
@@ -146,13 +147,14 @@ public enum Action: Sendable, Equatable {
     case turnOff
     case fingers([FingerPath], seconds: Double)
     case play(BoardGame)
+    case note(String)
     case done(summary: String)
 
     /// Whether a `PhoneControl` performs this action. The others are handled by the loop, and
     /// `closeApps` and `turnOff` by the app around it.
     public var touchesPhone: Bool {
         switch self {
-        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .play, .done: false
+        case .confirm, .say, .ask, .repeatEvery, .closeApps, .turnOff, .play, .note, .done: false
         default: true
         }
     }
@@ -231,15 +233,18 @@ public struct ModelRequest: Sendable {
     public var continuesTask: Bool
     /// What was learned from earlier tasks and may help with this one.
     public var notes: [String]
+    /// Set while a game is played.
+    public var game: GameContext?
 
     public init(instruction: String, observation: Observation, history: [CompletedStep] = [], sentenceUnfinished: Bool = false,
-                continuesTask: Bool = false, notes: [String] = []) {
+                continuesTask: Bool = false, notes: [String] = [], game: GameContext? = nil) {
         self.instruction = instruction
         self.observation = observation
         self.history = history
         self.sentenceUnfinished = sentenceUnfinished
         self.continuesTask = continuesTask
         self.notes = notes
+        self.game = game
     }
 }
 

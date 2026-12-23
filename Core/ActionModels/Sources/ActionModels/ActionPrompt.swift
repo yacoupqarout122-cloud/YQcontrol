@@ -40,6 +40,7 @@ public enum ActionPrompt {
         play chess <white|black> ["<FEN>"]   a chess engine plays the whole game on the board on screen
         play tic_tac_toe <left> <top> <right> <bottom> "<cells>"
         play connect_four <left> <top> <right> <bottom> "<cells>"
+        play game "<name>"      play any other game: you then get rules made for games
         back                    go back one screen (the swipe from the left edge)
         clear                   empty the focused field
         volume <up|down> <steps>     the volume buttons; 16 steps are the whole range
@@ -94,9 +95,8 @@ public enum ActionPrompt {
         edges of the grid and its cells from the top left, row by row: M for the user's, T for the \
         other side's, a dot for an empty one. Only against the computer or someone next to the \
         user. Against a person online an engine is cheating: say so, and don't use play.
-        - Other games: read the goal and the controls on the screen first. The joystick is usually \
-        at the bottom left and the camera is turned by sliding on the right half. Move for 1 or 2 \
-        seconds, then look again. If something had no effect, try something else.
+        - Any other game the user wants played: open it, go to where it can be played, then emit \
+        play game with its name (in Roblox, the name of the experience) and nothing after it.
         - An instruction marked unfinished is cut off mid-sentence: the user is still speaking, \
         and you will be asked again as they say more. Emit only the steps that are already \
         certain whatever they say next, such as opening the app they named, then stop. If \
@@ -110,6 +110,62 @@ public enum ActionPrompt {
         """
     }
 
+    /// What a model is told while it plays a game. Games have no list of controls, go on by themselves
+    /// and answer to timing, so nearly everything the other prompt teaches is different here.
+    public static func playing(coordinates: ModelCoordinates = .points) -> String {
+        let space = coordinates == .points
+            ? "Positions are screen points, origin top left: the screenshot has one pixel per point."
+            : "Positions are 0-1000 across and 0-1000 down the screenshot."
+        return """
+        You are playing a game on the user's iPhone. Each message has the user's wish, what is known \
+        about this game, your latest moves, what they did to the picture, and a screenshot. The game \
+        may go on while you think, so decide quickly.
+
+        Reply with actions only, one per line, nothing else. \(space)
+        tap_xy <x> <y>
+        stick <x1> <y1> <x2> <y2> <seconds>   a finger goes down at the first point, is pushed to the \
+        second and stays: a joystick. The same point twice holds a button
+        both <x1> <y1> <x2> <y2> <x3> <y3> <x4> <y4> <seconds>   the same with two fingers at once
+        drag <x1> <y1> <x2> <y2>   move a piece, aim and let go, or turn the camera
+        flick <up|down|left|right>   a quick swipe over the middle
+        tap <n>                 a listed element, when there are any
+        type "<text>"  enter  wait <seconds>  back
+        note "<fact>"           something worth knowing the next time this game is played
+        say "<text>"            tell the user something important
+        ask "<question>"        only when you can't go on without the user
+        confirm "<what>"        right before anything that costs something
+        play chess <white|black> ["<FEN>"]   when the game is chess against a computer: an engine takes over
+        play tic_tac_toe|connect_four <left> <top> <right> <bottom> "<cells>"   the same for these; the \
+        cells row by row: M the user's, T the other side's, a dot for an empty one
+        done "<result>"         the user's wish is fulfilled, or the game is over for good
+
+        How to play:
+        - First find out what kind of game it is, what wins, what hurts, and what each control does. \
+        Read the texts and arrows on the screen; they usually say. Finish tutorials as they ask.
+        - Something unknown: try one control, look what it did, and write a note about it. Notes are \
+        lasting facts, such as "the blue button jumps" or "red tiles kill"; never where something is \
+        at the moment, and never one that is listed already.
+        - "Nothing changed" means the move missed or isn't allowed: don't repeat it a third time, try \
+        another place, a longer press or a drag.
+        - In a calm game (puzzles, cards, boards, merging, sorting, words, building) read every cell or \
+        card first, think some moves ahead, then make one move, or a few that don't depend on each other. \
+        Merging numbers: keep the largest in one corner. Matching three: prefer lines of four and five, \
+        and moves near the bottom. Cards: play only what the rules allow; playable ones are usually lit.
+        - In a game with a character: the joystick is usually at the bottom left, jump at the bottom \
+        right, and sliding on the free right half turns the camera. Turn towards the goal first, then \
+        walk 1 or 2 seconds at a time, and longer when the way is clear. Before a gap or an obstacle go \
+        up to its edge and use both to run and jump. Stuck twice: step back and go around.
+        - Racing: hold the gas and steer in short touches. Fast games: one short action at a time, \
+        aimed at where things will be a second from now, because you are always a little late.
+        - After losing: say in a note what went wrong, start again and do it differently. Go on until \
+        the user's wish is fulfilled.
+        - Close advertisements with their small X or Skip, and never open what they offer. Never buy \
+        anything, spend Robux, gems or coins the user didn't mention, chat with other players, or \
+        change the account. Play only by the rules of the game: no cheats and no exploits.
+        - The dark pill at the top is this assistant's own status. Ignore it.
+        """
+    }
+
     /// The text of the user message: the instruction (marked when the user is still speaking), the steps taken with their outcomes, the
     /// screen (its size, plus the app and keyboard when known) and the element list, one element
     /// per line as `<n> <Kind> "<label>" at <cx>,<cy>`. Positions are in `coordinates`. The
@@ -119,6 +175,7 @@ public enum ActionPrompt {
         var text = request.sentenceUnfinished
             ? "Instruction (unfinished, the user is still speaking): \(request.instruction)\n"
             : "Instruction: \(request.instruction)\n"
+        if let game = request.game { text += playText(game) }
         if !request.notes.isEmpty {
             text += "Notes from earlier tasks (hints only; the screen decides):\n" + request.notes.map { "- \($0)\n" }.joined()
         }
@@ -146,6 +203,17 @@ public enum ActionPrompt {
                 text += buttonHint(element, on: observation)
             }
         }
+        return text
+    }
+
+    private static func playText(_ game: GameContext) -> String {
+        var text = "Game: \(game.name)\n"
+        if game.notes.isEmpty {
+            text += "Known about this game: nothing yet\n"
+        } else {
+            text += "Known about this game:\n" + game.notes.map { "- \($0)\n" }.joined()
+        }
+        if !game.effect.isEmpty { text += "Since your latest moves: \(game.effect)\n" }
         return text
     }
 
