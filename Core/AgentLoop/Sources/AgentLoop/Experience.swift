@@ -61,6 +61,16 @@ public actor ExperienceStore: AgentMemory {
         /// Why it failed the last time.
         public var problem = ""
 
+        public init(task: String, steps: [String], app: String, successes: Int = 1, failures: Int = 0, seconds: Double = 0, lastUsed: Date) {
+            self.task = task
+            self.steps = steps
+            self.app = app
+            self.successes = successes
+            self.failures = failures
+            self.seconds = seconds
+            self.lastUsed = lastUsed
+        }
+
         /// How sure it is that this works, 0 to 1. One success alone doesn't say much.
         public var confidence: Double { Double(successes) / Double(successes + failures + 1) }
     }

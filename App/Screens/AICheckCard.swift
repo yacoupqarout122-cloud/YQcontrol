@@ -6,7 +6,7 @@ import SwiftUI
 struct AICheckCard: View {
     @EnvironmentObject private var session: SessionController
     @AppStorage(SessionController.freeBackupKey) private var usesFreeBackup = false
-    @State private var check = AICheck()
+    @StateObject private var check = AICheck()
 
     var body: some View {
         SettingGroup(title: "AI health", note: "The free backup steps in only when your AI fails. It costs nothing, but it is slower, has a daily limit, and free AIs may keep the screenshots they get.") {

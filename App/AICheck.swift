@@ -1,13 +1,13 @@
 // Added for YQcontrol (2026).
 
 import ActionModels
+import Combine
 import Foundation
-import Observation
 import StardiveProtocol
 
 /// Finds out what is wrong when the AI doesn't answer: the internet, the key, the credit, or one of the AIs.
-@MainActor @Observable
-final class AICheck {
+@MainActor
+final class AICheck: ObservableObject {
     struct Line: Identifiable, Equatable {
         enum State: Equatable {
             case waiting
@@ -21,8 +21,8 @@ final class AICheck {
         var state = State.waiting
     }
 
-    private(set) var lines: [Line] = []
-    private(set) var isRunning = false
+    @Published private(set) var lines: [Line] = []
+    @Published private(set) var isRunning = false
 
     /// Asks everything a task needs, one after the other. Each AI gets one tiny question, which costs next to nothing.
     func run(models: [ChatCompletionsActionModel], key: String?) async {
