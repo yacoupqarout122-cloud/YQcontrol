@@ -24,7 +24,13 @@ jobs:
         run: |
           swift --version
           swift test --package-path Core/StardiveProtocol 2>&1 | grep -E "error|Executed" || exit 1
-          swift test -c release -Xswiftc -enable-testing --package-path Core/AgentLoop > test.log 2>&1; code=$?
-          grep -E "error:|MEASURED|failed|Executed|squares wrong" test.log | head -150
-          test $code = 0 || tail -5 test.log
-          exit $code
+          swift build -c release -Xswiftc -enable-testing --build-tests --package-path Core/AgentLoop > build.log 2>&1 || { tail -40 build.log; exit 1; }
+          bad=0
+          # Several rounds, because some mistakes only show now and then.
+          for round in 1 2 3 4 5; do
+            code=0; swift test --skip-build -c release -Xswiftc -enable-testing --package-path Core/AgentLoop > test.log 2>&1 || code=$?
+            echo "ROUND $round: exit $code"
+            grep -E "error:|MEASURED|Fatal|signal|Executed .* tests|squares wrong" test.log | head -60 || true
+            [ $code = 0 ] || { bad=1; tail -25 test.log; }
+          done
+          exit $bad
