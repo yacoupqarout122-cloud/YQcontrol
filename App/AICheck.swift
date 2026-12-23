@@ -43,7 +43,11 @@ final class AICheck: ObservableObject {
         set("key", account)
         if case .bad = account { return stop("Needs a working key") }
 
-        for model in models { set(model.name, await Self.ask(model)) }
+        for model in models {
+            let answer = await Self.ask(model)
+            guard case .good(let works) = answer else { set(model.name, answer); continue }
+            set(model.name, await Self.aim(model, works))
+        }
     }
 
     private func set(_ id: String, _ state: Line.State) {
@@ -83,6 +87,23 @@ final class AICheck: ObservableObject {
             return left > 0.005 ? .good(String(format: "Works. $%.2f left on this key", left)) : .bad("This key has reached its spending limit.")
         }
         return .good(json?["is_free_tier"] as? Bool == true ? "Works. No credit bought yet: only free AIs answer" : "Works")
+    }
+
+    /// Shows an AI that answers a picture with two targets. What is found out is used from the next start on.
+    nonisolated private static func aim(_ model: ChatCompletionsActionModel, _ works: String) async -> Line.State {
+        // Which AI answers for the free backup changes from one time to the next.
+        guard model.configuration.model != "openrouter/free" else { return .good(works) }
+        guard let result = try? await AimTest.run(model) else { return .good(works + ". Its aim couldn't be tested") }
+        AimTest.keep(result, for: model.configuration.model, writes: model.configuration.coordinates)
+        return state(result, works)
+    }
+
+    nonisolated static func state(_ result: AimTest.Result, _ works: String) -> Line.State {
+        switch result {
+        case .hits(let off): .good(works + ". Good aim: \(off) points off")
+        case .hitsIn(_, let off): .good(works + ". I corrected its aim: \(off) points off now. Start again to use it")
+        case .misses: .bad(works + ", but it doesn't see where things are. Choose another AI for games")
+        }
     }
 
     /// Shows the AI two buttons and has it press one.

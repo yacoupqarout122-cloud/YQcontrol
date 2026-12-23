@@ -115,6 +115,10 @@ struct LoggedPhone: PhoneControl {
 
     func glimpse() async throws -> Observation { try await phone.glimpse() }
 
+    var fingersGoOn: Bool { get async { await phone.fingersGoOn } }
+
+    func letGo() async { await phone.letGo() }
+
     func perform(_ action: Action, decidedFrom observation: Observation) async throws {
         log.recordTap(action, on: observation)
         try await timed({ ActionLine.format(action) }) { try await phone.perform(action, decidedFrom: observation) }

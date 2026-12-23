@@ -46,6 +46,43 @@ final class AICheckTests: XCTestCase {
         XCTAssertEqual(board.x, 0, accuracy: 2)
         XCTAssertEqual(board.y, 230, accuracy: 2)
         XCTAssertEqual(board.cellWidth, 55, accuracy: 0.6)
-        XCTAssertEqual(ChessVision.read(image, board), [Side?](repeating: nil, count: 64))
+        XCTAssertEqual(ChessVision.read(image, board).pieces, [Character?](repeating: nil, count: 64))
+    }
+
+    private struct Shooter: ActionModel {
+        let name = "test"
+        let taps: [CGPoint]
+        func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            AsyncThrowingStream { out in
+                for tap in taps { out.yield(.action(.tapPoint(x: tap.x, y: tap.y))) }
+                out.finish()
+            }
+        }
+    }
+
+    /// An AI that writes 0 to 1000 is told from one that writes points, and from one that sees nothing.
+    func testFindsOutHowAnAIAims() async throws {
+        let points = [CGPoint(x: 334, y: 247), CGPoint(x: 88, y: 766)], thousand = [CGPoint(x: 750, y: 262), CGPoint(x: 205, y: 795)]
+        func run(_ taps: [CGPoint], _ writes: ModelCoordinates) async throws -> AimTest.Result { try await AimTest.run(Shooter(taps: taps), writes: writes) }
+        let good = try await run(points, .points)
+        XCTAssertEqual(good, .hits(off: 6))
+        let other = try await run(thousand, .points)
+        XCTAssertEqual(other, .hitsIn(.normalized1000, off: 0))
+        // Read as 0 to 1000 although it writes points: 334 of 1000 is 147 points.
+        let back = try await run(points.map { CGPoint(x: $0.x * 0.44, y: $0.y * 0.956) }, .normalized1000)
+        XCTAssertEqual(back, .hitsIn(.points, off: 6))
+        let blind = try await run([CGPoint(x: 220, y: 478), CGPoint(x: 220, y: 478)], .points)
+        XCTAssertEqual(blind, .misses)
+        let silent = try await run([], .points)
+        XCTAssertEqual(silent, .misses)
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "aim-\(UUID().uuidString)"))
+        XCTAssertNil(AimTest.known("a/b", in: defaults))
+        AimTest.keep(blind, for: "a/b", writes: .points, in: defaults)
+        XCTAssertNil(AimTest.known("a/b", in: defaults))
+        AimTest.keep(other, for: "a/b", writes: .points, in: defaults)
+        XCTAssertEqual(AimTest.known("a/b", in: defaults), .normalized1000)
+        AimTest.keep(good, for: "a/b", writes: .points, in: defaults)
+        XCTAssertEqual(AimTest.known("a/b", in: defaults), .points)
     }
 }

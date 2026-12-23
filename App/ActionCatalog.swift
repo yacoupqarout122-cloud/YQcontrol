@@ -126,10 +126,10 @@ final class ActionCatalog {
         -> (primary: ChatCompletionsActionModel, fallback: ChatCompletionsActionModel?) {
         let primary = ChatCompletionsActionModel.openRouterModel(
             id: choice.primaryID, apiKey: apiKey, routing: routing,
-            effort: effort(for: choice), providerTag: provider(for: choice))
+            effort: effort(for: choice), providerTag: provider(for: choice)).aimed()
         // A DeepSeek endpoint or reasoning level is not a valid override for Terra.
         guard choice == .automatic else { return (primary, nil) }
-        return (primary, .openRouterModel(id: ActionPreset.terra.rawValue, apiKey: apiKey, routing: routing))
+        return (primary, .openRouterModel(id: ActionPreset.terra.rawValue, apiKey: apiKey, routing: routing).aimed())
     }
 
     func toggleFavorite(_ id: String) {

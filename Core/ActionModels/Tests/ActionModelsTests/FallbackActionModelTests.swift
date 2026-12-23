@@ -249,6 +249,29 @@ final class TroubleTests: XCTestCase {
         let text = ActionPrompt.userText(for: request)
         for part in ["Game: Obby", "- Red kills", "Since your latest moves: nothing changed"] { XCTAssertTrue(text.contains(part), part) }
         XCTAssertTrue(ActionPrompt.playing(coordinates: .normalized1000).contains("0-1000 across"))
+        // What was learned about places is told in the space the AI writes in.
+        request.game?.controls = [GameControl(name: "jump", x: request.observation.width / 2, y: request.observation.height / 4)]
+        request.game?.grid = GameGrid(area: ScreenArea(left: 0, top: 0, right: request.observation.width, bottom: request.observation.height / 2), columns: 8, rows: 9)
+        let thousand = ActionPrompt.userText(for: request, coordinates: .normalized1000)
+        XCTAssertTrue(thousand.contains(#"Buttons known: "jump" at 500,250"#), thousand)
+        XCTAssertTrue(thousand.contains("Grid known: 8 columns, 9 rows, from 0,0 to 1000,500; use cell and move"), thousand)
+        // Sticks are explained the way this phone handles them.
+        request.game?.goesOn = true
+        let going = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(model.makeURLRequest(for: request).httpBody)) as? [String: Any])
+        XCTAssertEqual((going["messages"] as? [[String: Any]])?.first?["content"] as? String, ActionPrompt.playing(goesOn: true))
+        XCTAssertTrue(ActionPrompt.playing(goesOn: true).contains("goes on by itself"))
+        XCTAssertFalse(ActionPrompt.playing().contains("goes on by itself"))
+    }
+
+    /// The user decides. Playing a shooter is not refused; an engine against people who don't know of it is.
+    func testObeysInGames() {
+        for prompt in [ActionPrompt.playing(), ActionPrompt.playing(goesOn: true)] {
+            XCTAssertTrue(prompt.contains("The user's wish comes first"))
+            XCTAssertTrue(prompt.contains("Never refuse it and never comment on it"))
+            XCTAssertTrue(prompt.contains("Never buy anything"))
+        }
+        XCTAssertTrue(ActionPrompt.system().contains("never refuse that"))
+        XCTAssertTrue(ActionPrompt.system().contains("real person online"))
     }
 
     func testNotesAreShownToTheModel() {

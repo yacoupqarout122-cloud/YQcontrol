@@ -169,6 +169,7 @@ final class SessionController: ObservableObject {
             let loop = AgentLoop(phone: LoggedPhone(phone: phone, log: log), model: model, config: config, memory: learns ? memory : nil)
             self.loop = loop
             modelName = model.name
+            learnAim()
             if listening {
                 try await startListening(loop: loop)
             } else {
@@ -417,6 +418,17 @@ final class SessionController: ObservableObject {
         guard let key = SecretStore.get(.openrouter) else { return [] }
         let models = actionCatalog.actionModels(for: actionChoice, apiKey: key)
         return [models.primary, models.fallback, freeBackup(key: key)].compactMap { $0 }
+    }
+
+    /// Tests once, in the background, where a newly chosen AI taps. The next start makes use of it.
+    private func learnAim() {
+        guard let model = modelsInUse().first, model.configuration.model != "openrouter/free", AimTest.known(model.configuration.model) == nil else { return }
+        let log = log
+        Task.detached(priority: .background) {
+            guard let result = try? await AimTest.run(model) else { return }
+            AimTest.keep(result, for: model.configuration.model, writes: model.configuration.coordinates)
+            await MainActor.run { log.add("aim of \(model.name): \(result)") }
+        }
     }
 
     private func freeBackup(key: String) -> ChatCompletionsActionModel? {

@@ -79,6 +79,13 @@ struct MemoryView: View {
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            let places = (game.places ?? []).map(\.control.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            if !places.isEmpty {
+                Label("Knows where to press: " + places.joined(separator: ", "), systemImage: "hand.tap.fill")
+                    .font(.yq(12, .semibold, relativeTo: .caption))
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -121,7 +128,8 @@ struct MemoryView: View {
 
     #if DEBUG
     private static let sampleGames: [ExperienceStore.Game] = [
-        .init(name: "Obby Tower", app: "com.roblox.robloxmobile", facts: ["The red bricks kill, the green ones save your place", "Jump at the edge while walking, not before"], lastPlayed: .now),
+        .init(name: "Obby Tower", app: "com.roblox.robloxmobile", facts: ["The red bricks kill, the green ones save your place", "Jump at the edge while walking, not before"], lastPlayed: .now,
+              places: ["joystick", "jump"].map { .init(control: .init(name: $0, x: 90, y: 780), width: 440, height: 956) }),
     ]
     private static let samples: [ExperienceStore.Recipe] = [
         .init(task: "Turn on dark mode", steps: ["open \"Settings\"", "tap \"Display & Brightness\"", "tap \"Dark\""], app: "com.apple.Preferences", successes: 4, failures: 0, lastUsed: .now),

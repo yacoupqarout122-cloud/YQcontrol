@@ -796,8 +796,9 @@ public actor AgentLoop {
         }
     }
 
-    /// Cells of the board turned into points of the screen.
+    /// Cells of the board turned into points of the screen, and sticks kept short enough for a "stop".
     private func onGrid(_ action: Action) -> Action {
+        if assignment?.game != nil, case .fingers(let paths, let seconds) = action, seconds > 4 { return .fingers(paths, seconds: 4) }
         guard let grid = assignment?.game?.grid else { return action }
         switch action {
         case .cell(let column, let row):

@@ -77,6 +77,14 @@ public struct ChatCompletionsActionModel: ActionModel {
         self.session = session
     }
 
+    /// The same model, told and understood to write positions in another space.
+    public func writing(in coordinates: ModelCoordinates) -> ChatCompletionsActionModel {
+        guard coordinates != configuration.coordinates else { return self }
+        var changed = configuration
+        changed.coordinates = coordinates
+        return ChatCompletionsActionModel(changed, session: session)
+    }
+
     public func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         let urlRequest: URLRequest
         do {

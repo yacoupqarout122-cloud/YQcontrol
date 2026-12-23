@@ -21,7 +21,7 @@ jobs:
         if: ${{ !contains(github.event.head_commit.message, '[app only]') }}
         run: |
           swift test --package-path Core/StardiveProtocol
-          swift test --package-path Core/AgentLoop
+          swift test -c release -Xswiftc -enable-testing --package-path Core/AgentLoop
           swift test --package-path Core/SonioxSpeech
           swift test --package-path Core/RunnerClient
           swift test --package-path Core/ActionModels
@@ -66,7 +66,7 @@ jobs:
           plutil -convert xml1 -o - Info.plist | sed 's/^/PLIST /'
           for b in iCTRLUITests-Runner PlugIns/iCTRLUITests.xctest/iCTRLUITests; do echo "== $b"; lipo -archs "$b"; otool -L "$b"; done
           codesign -d --entitlements - . 2>&1 || true
-          strings -a PlugIns/iCTRLUITests.xctest/iCTRLUITests | grep -E '^(tap_points|press_button|clear_apps)$' | sort | uniq -c
+          strings -a PlugIns/iCTRLUITests.xctest/iCTRLUITests | grep -E '^(tap_points|press_button|clear_apps|touch_paths|goes_on)$' | sort | uniq -c
           echo "Addresses:"; strings -a PlugIns/iCTRLUITests.xctest/iCTRLUITests | grep -oE '(https?|wss?)://[A-Za-z0-9._:-]+' | sort | uniq -c
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

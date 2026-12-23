@@ -63,7 +63,7 @@ final class ChessTests: XCTestCase {
     func testReadsEveryPieceFromScreenshots() throws {
         for (name, least) in [("CHESS_BOARDS", 0.98), ("CHESS_STYLES", 0.97)] {
             let shots = try shots(name)
-            var found = 0, whole = 0, time = 0.0, error = 0.0, sideRight = 0, turnRight = 0, turnWrong = 0, marked = 0
+            var found = 0, whole = 0, time = 0.0, error = 0.0, sideRight = 0, turnRight = 0, turnWrong = 0, marked = 0, wrong: [String] = []
             for (shot, image) in shots {
                 let began = Date()
                 guard let frame = ChessVision.findBoard(in: image) else { XCTFail("no board in \(shot.file)"); continue }
@@ -73,7 +73,11 @@ final class ChessTests: XCTestCase {
                 error = max(error, abs(frame.x - shot.x), abs(frame.y - shot.y))
                 let wanted = try XCTUnwrap(ChessPosition(fen: shot.fen))
                 let right = (0..<64).filter { seen.pieces[$0] == wanted.board[BoardReading.square(at: $0, flipped: shot.flipped)] }.count
-                if right == 64 { whole += 1 } else { print("\(shot.file) \(shot.theme): \(64 - right) squares wrong"); continue }
+                guard right == 64 else {
+                    wrong.append("\(shot.file) \(shot.theme) \(64 - right)")
+                    continue
+                }
+                whole += 1
                 XCTAssertEqual(seen.placement(flipped: shot.flipped), String(shot.fen.prefix { $0 != " " }))
                 if seen.isFlipped == shot.flipped { sideRight += 1 }
                 if shot.marked == true {
@@ -82,7 +86,7 @@ final class ChessTests: XCTestCase {
                 }
             }
             print("MEASURED \(name): found \(found) of \(shots.count) (at most \(String(format: "%.1f", error)) pixels off), every piece right on \(whole), "
-                + "side at the bottom right on \(sideRight), who moved last right on \(turnRight) and wrong on \(turnWrong) of \(marked), \(Int(time / Double(shots.count) * 1000)) ms each")
+                + "side at the bottom right on \(sideRight), who moved last right on \(turnRight) and wrong on \(turnWrong) of \(marked), \(Int(time / Double(shots.count) * 1000)) ms each. Mistakes: \(wrong.prefix(8))")
             XCTAssertEqual(found, shots.count)
             XCTAssertGreaterThanOrEqual(Double(whole), Double(shots.count) * least)
             XCTAssertGreaterThanOrEqual(Double(sideRight), Double(whole) * 0.93)

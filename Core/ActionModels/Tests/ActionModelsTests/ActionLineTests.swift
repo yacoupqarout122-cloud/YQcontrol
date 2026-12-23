@@ -49,6 +49,13 @@ final class ActionLineTests: XCTestCase {
             ], seconds: 2)),
             (#"play game "Blox Fruits""#, .play(.other(name: "Blox Fruits"))),
             (#"note "The blue button jumps""#, .note("The blue button jumps")),
+            ("stick 90 780 90 700 3 tap 380 820 1.2", .fingers([
+                FingerPath(fromX: 90, fromY: 780, toX: 90, toY: 700), FingerPath(fromX: 380, fromY: 820, toX: 380, toY: 820, start: 1.2, seconds: 0.12)
+            ], seconds: 3)),
+            (#"button "jump" 380 820"#, .control(GameControl(name: "jump", x: 380, y: 820))),
+            ("grid 0 230 440 670 8 8", .grid(GameGrid(area: ScreenArea(left: 0, top: 230, right: 440, bottom: 670), columns: 8, rows: 8))),
+            ("cell 3 5", .cell(column: 3, row: 5)),
+            ("move 3 5 4 5", .moveCell(fromColumn: 3, fromRow: 5, toColumn: 4, toRow: 5)),
             ("play chess white", .play(.chess(asWhite: true, position: ""))),
             (#"play chess black "8/P7/8/8/8/5k2/8/7K w - - 0 1""#, .play(.chess(asWhite: false, position: "8/P7/8/8/8/5k2/8/7K w - - 0 1"))),
             (#"play tic_tac_toe 40 300 400 660 "M...T....""#, .play(.ticTacToe(ScreenArea(left: 40, top: 300, right: 400, bottom: 660), cells: "M...T...."))),
@@ -207,6 +214,13 @@ final class ActionLineTests: XCTestCase {
                        .play(.ticTacToe(ScreenArea(left: 40, top: 300, right: 400, bottom: 660), cells: "M.. .T. ...")))
         XCTAssertNil(ActionLine.parse("play the video"))
         XCTAssertNil(ActionLine.parse("stick 120 300 120 240"))
+        XCTAssertNil(ActionLine.parse("stick 1 2 3 4 5 6 7 8"), "three numbers more, but no tap")
+        XCTAssertNil(ActionLine.parse("cell 0 5"))
+        XCTAssertNil(ActionLine.parse("move 3 5"))
+        XCTAssertNil(ActionLine.parse("move the red one"))
+        XCTAssertNil(ActionLine.parse("grid 0 230 440 670"))
+        XCTAssertEqual(ActionLine.parse("cell 3, 5 (the red 2)"), .cell(column: 3, row: 5))
+        XCTAssertEqual(ActionLine.parse("move 3,5 -> 4,5"), .moveCell(fromColumn: 3, fromRow: 5, toColumn: 4, toRow: 5))
         XCTAssertNil(ActionLine.parse("both 120 300 120 240 2"))
         XCTAssertEqual(ActionLine.parse("stick 1 2 3 4 500"), .fingers([FingerPath(fromX: 1, fromY: 2, toX: 3, toY: 4)], seconds: 10), "no longer than ten seconds")
     }
